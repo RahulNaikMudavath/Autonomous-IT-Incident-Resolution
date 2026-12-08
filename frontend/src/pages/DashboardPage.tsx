@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -6,6 +6,9 @@ import {
   Clock,
   Cpu,
   Flame,
+  FolderCog,
+  HardDrive,
+  RefreshCw,
   ShieldBan,
   TrendingDown,
   TrendingUp,
@@ -20,6 +23,11 @@ export const DashboardPage: React.FC = () => {
   const {
     incidents,
     telemetry,
+    hostTelemetry,
+    sandboxStatus,
+    refreshHostMetrics,
+    triggerSandboxFault,
+    resetSandboxTarget,
     navigate,
     openIncidentsCount,
     autoResolvedTodayCount,
@@ -28,6 +36,14 @@ export const DashboardPage: React.FC = () => {
   } = useAegis();
 
   const [hoveredTier, setHoveredTier] = useState<'low' | 'medium' | 'high' | null>(null);
+  const [triggeringSandbox, setTriggeringSandbox] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      void refreshHostMetrics();
+    }, 10000);
+    return () => window.clearInterval(id);
+  }, [refreshHostMetrics]);
 
   const feedIncidents = incidents.slice(0, 8);
   const rb = dashboardStats?.riskBreakdown;
@@ -543,6 +559,134 @@ export const DashboardPage: React.FC = () => {
               />
               <circle cx="136" cy="16" r="3" fill="#F43F5E" />
             </svg>
+          </div>
+        </article>
+      </section>
+
+      {/* REAL LOCAL WORKSTATION + SANDBOX TARGET */}
+      <section
+        aria-label="Real Host Telemetry and Sandbox Target"
+        className="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg items-stretch"
+      >
+        <article className="bg-surface border border-border rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+          <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div className="flex items-center gap-gutter-sm">
+              <HardDrive className="w-4 h-4 text-primary" aria-hidden="true" />
+              <div>
+                <h2 className="font-headline text-headline-md text-on-surface">
+                  Real Local Host Telemetry
+                </h2>
+                <p className="font-mono text-mono-sm text-on-surface-muted">
+                  {hostTelemetry
+                    ? `${hostTelemetry.hostname} · ${hostTelemetry.os}`
+                    : 'Reading local OS probes…'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshHostMetrics()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-border hover:bg-surface-elevated font-label text-label-sm text-on-surface transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+              Poll Host
+            </button>
+          </header>
+
+          <div className="grid grid-cols-3 gap-gutter-sm">
+            <div className="p-3 rounded bg-background border border-border">
+              <span className="font-label text-label-sm text-on-surface-muted block">Host CPU</span>
+              <span className="font-headline text-headline-lg text-primary tabular-nums">
+                {hostTelemetry ? `${hostTelemetry.cpu_pct}%` : '—'}
+              </span>
+            </div>
+            <div className="p-3 rounded bg-background border border-border">
+              <span className="font-label text-label-sm text-on-surface-muted block">Host RAM</span>
+              <span className="font-headline text-headline-lg text-on-surface tabular-nums">
+                {hostTelemetry ? `${hostTelemetry.mem_pct}%` : '—'}
+              </span>
+            </div>
+            <div className="p-3 rounded bg-background border border-border">
+              <span className="font-label text-label-sm text-on-surface-muted block">
+                Host Disk ({hostTelemetry ? `${hostTelemetry.disk_free_gb} GB free` : '—'})
+              </span>
+              <span className="font-headline text-headline-lg text-on-surface tabular-nums">
+                {hostTelemetry ? `${hostTelemetry.disk_pct}%` : '—'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between font-mono text-mono-sm text-on-surface-muted pt-1 border-t border-border">
+            <span>Read-only local Win32/OS probe</span>
+            <span>{hostTelemetry?.collected_at ?? '—'}</span>
+          </div>
+        </article>
+
+        <article className="bg-surface border border-border rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+          <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div className="flex items-center gap-gutter-sm">
+              <FolderCog className="w-4 h-4 text-warning" aria-hidden="true" />
+              <div>
+                <h2 className="font-headline text-headline-md text-on-surface">
+                  Sandboxed Disk &amp; Service Target
+                </h2>
+                <p className="font-mono text-mono-sm text-on-surface-muted truncate max-w-[320px]">
+                  backend/sandbox_target/logs
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-gutter-xs">
+              <button
+                type="button"
+                disabled={triggeringSandbox}
+                onClick={async () => {
+                  setTriggeringSandbox(true);
+                  const incId = await triggerSandboxFault('disk-full', true);
+                  setTriggeringSandbox(false);
+                  if (incId) navigate('incident-detail', incId);
+                }}
+                className="px-2.5 py-1 rounded bg-primary hover:bg-primary-hover text-on-primary font-label text-label-sm font-medium disabled:opacity-60 transition-colors"
+              >
+                {triggeringSandbox ? 'Dispatching…' : 'Create Real Disk Fault'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void resetSandboxTarget()}
+                className="px-2.5 py-1 rounded border border-border hover:bg-surface-elevated font-label text-label-sm text-on-surface transition-colors"
+              >
+                Reset
+              </button>
+            </div>
+          </header>
+
+          <div className="grid grid-cols-3 gap-gutter-sm">
+            <div className="p-3 rounded bg-background border border-border">
+              <span className="font-label text-label-sm text-on-surface-muted block">Log Archives</span>
+              <span
+                className={`font-headline text-headline-lg tabular-nums ${
+                  (sandboxStatus?.archive_files ?? 0) > 0 ? 'text-critical' : 'text-primary'
+                }`}
+              >
+                {sandboxStatus?.archive_files ?? 0}
+              </span>
+            </div>
+            <div className="p-3 rounded bg-background border border-border">
+              <span className="font-label text-label-sm text-on-surface-muted block">Disk Used</span>
+              <span className="font-headline text-headline-lg text-on-surface tabular-nums">
+                {sandboxStatus ? `${sandboxStatus.logs_size_kb} KB` : '—'}
+              </span>
+            </div>
+            <div className="p-3 rounded bg-background border border-border">
+              <span className="font-label text-label-sm text-on-surface-muted block">Backups</span>
+              <span className="font-headline text-headline-lg text-on-surface tabular-nums">
+                {sandboxStatus?.backup_files ?? 0}
+              </span>
+            </div>
+          </div>
+
+          <div className="p-2 rounded bg-background border border-border font-mono text-[11px] text-on-surface-muted truncate">
+            {sandboxStatus?.recent_logs?.[sandboxStatus.recent_logs.length - 1]?.line ??
+              'Sandbox idle cleanly.'}
           </div>
         </article>
       </section>

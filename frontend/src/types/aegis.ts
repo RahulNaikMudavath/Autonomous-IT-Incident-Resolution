@@ -333,3 +333,30 @@ export interface ServiceTelemetryItem {
   recent_logs: Array<{ line: string; tone?: string }>;
   updated_at: string;
 }
+
+export interface HostTelemetry {
+  hostname: string;
+  os: string;
+  cpu_pct: number;
+  mem_pct: number;
+  disk_pct: number;
+  disk_free_gb: number;
+  disk_total_gb: number;
+  collected_at: string;
+}
+
+export interface SandboxStatus {
+  service: string;
+  sandbox_dir: string;
+  worker_healthy: boolean;
+  cpu_pct: number;
+  error_rate_pct: number;
+  replica_count: number;
+  tls_valid: number;
+  archive_files: number;
+  logs_size_kb: number;
+  backup_files: number;
+  last_fault: string | null;
+  recent_logs: Array<{ line: string; tone?: string }>;
+  updated_at: string;
+}

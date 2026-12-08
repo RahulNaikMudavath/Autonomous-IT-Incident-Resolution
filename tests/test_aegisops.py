@@ -308,6 +308,55 @@ def test_phase3_alertmanager_webhook_and_system_status(client: TestClient):
     assert hk_json["incident"]["status"] == "Resolved"
     assert hk_json["incident"]["service"] == "web-03"
 
-    cfg = client.post("/api/system/gemini-key", json={"api_key": "", "model": "gemini-2.5-flash"})
+    cfg = client.post("/api/system/gemini-key", json={"api_key": "", "model": "gemini-3.5-flash-lite"})
     assert cfg.status_code == 200
     assert cfg.json()["gemini_live"] is False
+
+
+def test_phase4_real_host_metrics_and_sandbox_lifecycle(client: TestClient):
+    # Real OS host telemetry endpoint
+    host = client.get("/api/host/metrics")
+    assert host.status_code == 200
+    h_json = host.json()
+    assert h_json["disk_total_gb"] > 0
+    assert 0.0 <= h_json["disk_pct"] <= 100.0
+    assert h_json["hostname"]
+
+    # Reset sandbox first to clean state
+    client.post("/api/sandbox/reset")
+
+    # Inject real disk fault (writes 12 real .log.* files + dispatches gated incident)
+    fault = client.post(
+        "/api/sandbox/fault",
+        json={
+            "fault_type": "disk-full",
+            "dispatch_incident": True,
+            "require_human_approval": True,
+        },
+    )
+    assert fault.status_code == 200
+    fj = fault.json()
+    assert fj["sandbox"]["archive_files"] == 12
+    assert fj["incident"]["status"] == "Awaiting Approval"
+    inc_id = fj["incident"]["incident_id"]
+
+    # Operator approves -> real files on disk are purged while backup snapshot kept
+    dec = client.post(f"/api/incidents/{inc_id}/decide", json={"action": "approve", "note": "Purge sandbox logs"})
+    assert dec.status_code == 200
+    assert dec.json()["incident_status"] == "Resolved"
+
+    after_purge = client.get("/api/sandbox/status").json()
+    assert after_purge["archive_files"] == 0
+    assert after_purge["backup_files"] >= 12
+
+    # Rollback restores the real files from backup
+    rb = client.post(f"/api/incidents/{inc_id}/rollback", json={"actor": "Alex Kim"})
+    assert rb.status_code == 200
+    assert rb.json()["status"] == "Rolled Back"
+
+    after_rb = client.get("/api/sandbox/status").json()
+    assert after_rb["archive_files"] == 12
+
+    # Final cleanup of sandbox files
+    rst = client.post("/api/sandbox/reset").json()
+    assert rst["sandbox"]["archive_files"] == 0

@@ -6,10 +6,12 @@ import {
   AuditVerificationResult,
   DashboardStats,
   EvaluationData,
+  HostTelemetry,
   Incident,
   KnowledgeDoc,
   NotificationItem,
   RoutePath,
+  SandboxStatus,
   ServiceTelemetryItem,
   Severity,
   SimulatorScenario,
@@ -37,6 +39,8 @@ interface AegisContextValue {
   agents: AgentInfo[];
   kbDocs: KnowledgeDoc[];
   telemetry: ServiceTelemetryItem[];
+  hostTelemetry: HostTelemetry | null;
+  sandboxStatus: SandboxStatus | null;
   dashboardStats: DashboardStats | null;
   evaluationData: EvaluationData | null;
   isLoading: boolean;
@@ -83,6 +87,9 @@ interface AegisContextValue {
   }) => Promise<string | null>;
   refreshAll: () => Promise<void>;
   configureGeminiKey: (apiKey: string, model?: string) => Promise<boolean>;
+  refreshHostMetrics: () => Promise<void>;
+  triggerSandboxFault: (faultType?: string, requireApproval?: boolean) => Promise<string | null>;
+  resetSandboxTarget: () => Promise<void>;
   markAllNotificationsRead: () => void;
   resetDemoData: () => void;
   refreshEvaluation: (range?: string, suite?: string) => Promise<void>;
@@ -160,6 +167,8 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [kbDocs, setKbDocs] = useState<KnowledgeDoc[]>([]);
   const [telemetry, setTelemetry] = useState<ServiceTelemetryItem[]>([]);
+  const [hostTelemetry, setHostTelemetry] = useState<HostTelemetry | null>(null);
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
   const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
   const [evaluationData, setEvaluationData] = useState<EvaluationData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -177,6 +186,8 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (Array.isArray(data.agents)) setAgents(data.agents);
     if (Array.isArray(data.kbDocs)) setKbDocs(data.kbDocs);
     if (Array.isArray(data.telemetry)) setTelemetry(data.telemetry);
+    if (data.hostTelemetry) setHostTelemetry(data.hostTelemetry);
+    if (data.sandboxStatus) setSandboxStatus(data.sandboxStatus);
     if (Array.isArray(data.notifications)) setNotifications(data.notifications);
     if (data.dashboardStats) setDashboardStats(data.dashboardStats);
     if (data.evaluation) setEvaluationData(data.evaluation);
@@ -1030,7 +1041,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setGeminiLive(Boolean(data.gemini_live));
         pushToast(
           data.gemini_live ? 'Gemini Live Connected' : 'Deterministic Fallback Active',
-          `Model: ${data.gemini_model || 'gemini-2.5-flash'}`,
+          `Model: ${data.gemini_model || 'gemini-3.5-flash-lite'}`,
           data.gemini_live ? 'primary' : 'warning'
         );
         await syncFromBackend();
@@ -1042,6 +1053,60 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [pushToast, syncFromBackend]
   );
+
+  const refreshHostMetrics = useCallback(async () => {
+    try {
+      const res = await fetch('/api/host/metrics');
+      if (!res.ok) return;
+      const data = (await res.json()) as HostTelemetry;
+      setHostTelemetry(data);
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  const triggerSandboxFault = useCallback(
+    async (faultType = 'disk-full', requireApproval = true): Promise<string | null> => {
+      try {
+        const res = await fetch('/api/sandbox/fault', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fault_type: faultType,
+            dispatch_incident: true,
+            require_human_approval: requireApproval,
+          }),
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data.sandbox) setSandboxStatus(data.sandbox);
+        await syncFromBackend();
+        const incId = data.incident?.incident_id ?? null;
+        pushToast(
+          incId ? `Sandbox fault -> ${incId}` : 'Sandbox fault injected',
+          `Created real rotated logs in sandbox_target/ (${data.sandbox?.archive_files ?? 12} files).`,
+          'warning'
+        );
+        return incId;
+      } catch {
+        pushToast('Sandbox error', 'Could not trigger sandbox fault.', 'critical');
+        return null;
+      }
+    },
+    [pushToast, syncFromBackend]
+  );
+
+  const resetSandboxTarget = useCallback(async () => {
+    try {
+      const res = await fetch('/api/sandbox/reset', { method: 'POST' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.sandbox) setSandboxStatus(data.sandbox);
+      pushToast('Sandbox reset', 'Cleared sandbox log archives and restored baseline.', 'primary');
+    } catch {
+      // ignore
+    }
+  }, [pushToast]);
 
   const openIncidentsCount = useMemo(
     () =>
@@ -1070,6 +1135,8 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     agents,
     kbDocs,
     telemetry,
+    hostTelemetry,
+    sandboxStatus,
     dashboardStats,
     evaluationData,
     isLoading,
@@ -1102,6 +1169,9 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     addKbDocument,
     refreshAll: syncFromBackend,
     configureGeminiKey,
+    refreshHostMetrics,
+    triggerSandboxFault,
+    resetSandboxTarget,
   };
 
   return <AegisContext.Provider value={value}>{children}</AegisContext.Provider>;
