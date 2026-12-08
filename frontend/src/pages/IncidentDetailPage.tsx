@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { RiskBadge, SeverityBadge, StatusBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
+import { SlaCountdown } from '../components/SlaCountdown';
 import { useAegis } from '../context/AegisContext';
 
 type EvidenceTab = 'logs' | 'metrics' | 'tickets' | 'runbooks';
@@ -162,32 +163,38 @@ ${inc.validation.note}
           </div>
         </div>
 
-        <div className="flex flex-col gap-gutter-sm">
-          <div className="flex flex-wrap items-center gap-gutter-sm">
-            <span className="font-mono text-mono-sm text-primary bg-primary-container px-2.5 py-0.5 rounded-sm border border-primary/30">
-              {inc.id}
-            </span>
-            <SeverityBadge severity={inc.severity} />
-            <StatusBadge status={inc.status} withClockIcon />
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-gutter-lg">
+          <div className="flex flex-col gap-gutter-sm min-w-0">
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <span className="font-mono text-mono-sm text-primary bg-primary-container px-2.5 py-0.5 rounded-sm border border-primary/30">
+                {inc.id}
+              </span>
+              <SeverityBadge severity={inc.severity} />
+              <StatusBadge status={inc.status} withClockIcon />
+            </div>
+
+            <h1 className="font-headline text-headline-lg text-on-surface text-balance">
+              {inc.title}
+            </h1>
+
+            <div className="flex flex-wrap items-center gap-x-gutter-lg gap-y-gutter-xs text-on-surface-muted">
+              <div className="flex items-center gap-1.5">
+                <CalendarClock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="font-label text-label-md">Opened:</span>
+                <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+                  {inc.openedTimestamp}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Database className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="font-label text-label-md">Affected Service:</span>
+                <span className="font-mono text-mono-sm text-on-surface">{inc.serviceDetail}</span>
+              </div>
+            </div>
           </div>
 
-          <h1 className="font-headline text-headline-lg text-on-surface text-balance">
-            {inc.title}
-          </h1>
-
-          <div className="flex flex-wrap items-center gap-x-gutter-lg gap-y-gutter-xs text-on-surface-muted">
-            <div className="flex items-center gap-1.5">
-              <CalendarClock className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="font-label text-label-md">Opened:</span>
-              <span className="font-mono text-mono-sm text-on-surface tabular-nums">
-                {inc.openedTimestamp}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Database className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="font-label text-label-md">Affected Service:</span>
-              <span className="font-mono text-mono-sm text-on-surface">{inc.serviceDetail}</span>
-            </div>
+          <div className="border-t border-border pt-gutter-md lg:border-t-0 lg:pt-0 lg:border-l lg:border-border lg:pl-gutter-lg shrink-0">
+            <SlaCountdown incident={inc} />
           </div>
         </div>
       </section>
