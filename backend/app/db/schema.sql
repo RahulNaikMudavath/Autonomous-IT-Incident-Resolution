@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS incidents (
     ttr_seconds INTEGER,
     ttr_display TEXT NOT NULL DEFAULT '—',
     opened_at TEXT NOT NULL,
+    opened_relative TEXT NOT NULL DEFAULT 'just now',
+    date_bucket TEXT NOT NULL DEFAULT '24h' CHECK (date_bucket IN ('24h', '7d', '30d')),
     resolved_at TEXT,
     is_simulated INTEGER NOT NULL DEFAULT 0,
     summary_text TEXT,

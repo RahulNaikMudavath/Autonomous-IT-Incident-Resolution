@@ -395,9 +395,9 @@ class MultiAgentOrchestrator:
                 """
                 INSERT INTO incidents (
                     id, title, service, service_detail, severity, status, assigned_agent, agent_short,
-                    ttr_seconds, ttr_display, opened_at, resolved_at, is_simulated, summary_text,
-                    pipeline_json, evidence_json, validation_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ttr_seconds, ttr_display, opened_at, opened_relative, date_bucket, resolved_at,
+                    is_simulated, summary_text, pipeline_json, evidence_json, validation_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     inc_id,
@@ -411,6 +411,8 @@ class MultiAgentOrchestrator:
                     ttr_sec,
                     ttr_disp,
                     opened_at,
+                    "just now",
+                    "24h",
                     None if blocked_step else opened_at,
                     1,
                     rca.get("summary", fallback_rca["summary"]),

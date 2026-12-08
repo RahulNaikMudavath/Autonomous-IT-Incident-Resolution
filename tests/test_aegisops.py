@@ -30,7 +30,9 @@ def test_spa_index_and_bootstrap_state(client: TestClient):
     boot = client.get("/api/bootstrap")
     assert boot.status_code == 200
     data = boot.json()
-    assert len(data["incidents"]) == 12
+    assert len(data["incidents"]) == 16
+    assert any(i["dateBucket"] == "30d" for i in data["incidents"])
+    assert any(i["dateBucket"] == "7d" for i in data["incidents"])
     assert len(data["approvals"]) == 3
     assert len(data["agents"]) == 6
     assert len(data["kbDocs"]) >= 9
