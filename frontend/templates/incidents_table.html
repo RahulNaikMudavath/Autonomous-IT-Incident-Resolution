@@ -1,0 +1,254 @@
+{% extends "base_console.html" %}
+{% from "_macros.html" import severity_badge, status_chip %}
+
+{% block content %}
+<!-- HEADER -->
+<section aria-label="Incidents Header" class="flex flex-wrap items-center justify-between gap-gutter-md">
+  <div class="flex items-center gap-gutter-sm">
+    <h1 class="font-headline text-headline-lg text-on-surface">Incidents</h1>
+    <span class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-surface border border-border text-on-surface-muted">
+      <span id="inc-total-badge" class="font-mono text-mono-sm tabular-nums">{{ data.all_count }} total</span>
+    </span>
+  </div>
+
+  <a href="/simulator" data-component-id="button-primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-primary hover:bg-primary-hover text-on-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+    <i data-lucide="plus" class="w-4 h-4" aria-hidden="true"></i>
+    <span class="font-label text-label-lg">Simulate Incident</span>
+  </a>
+</section>
+
+<!-- FILTER BAR -->
+<section aria-label="Incident Filters" class="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+  <div class="flex flex-wrap items-center gap-gutter-sm">
+    <div class="relative flex-1 min-w-[220px]">
+      <i data-lucide="search" class="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true"></i>
+      <input id="inc-search" type="search" placeholder="Search by ID, title or service" aria-label="Search by ID, title or service" class="w-full pl-9 pr-3 py-1.5 rounded bg-background border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+    </div>
+
+    <select id="inc-status" aria-label="Filter by Status" class="px-2.5 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+      <option value="all">Status: All</option>
+      <option value="investigating">Investigating</option>
+      <option value="awaiting-approval">Awaiting Approval</option>
+      <option value="resolved">Resolved</option>
+      <option value="rolled-back">Rolled Back</option>
+      <option value="escalated">Escalated</option>
+    </select>
+
+    <select id="inc-severity" aria-label="Filter by Severity" class="px-2.5 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+      <option value="all">Severity: All</option>
+      <option value="low">Low</option>
+      <option value="medium">Medium</option>
+      <option value="high">High</option>
+      <option value="critical">Critical</option>
+    </select>
+
+    <select id="inc-service" aria-label="Filter by Service" class="px-2.5 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+      <option value="all">Service: All</option>
+      <option value="prod-db-02">prod-db-02</option>
+      <option value="payments-api">payments-api</option>
+      <option value="web-03">web-03</option>
+      <option value="auth-service">auth-service</option>
+      <option value="edge-ingress">edge-ingress</option>
+      <option value="edge-proxy">edge-proxy</option>
+    </select>
+
+    <select id="inc-agent" aria-label="Filter by Assigned Agent" class="px-2.5 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+      <option value="all">Agent: All</option>
+      <option value="orchestrator">Orchestrator</option>
+      <option value="triage">Triage &amp; Correlation</option>
+      <option value="investigation">Investigation &amp; RCA</option>
+      <option value="remediation">Remediation Planner</option>
+      <option value="executor">Executor</option>
+      <option value="validation">Validation &amp; Reporting</option>
+    </select>
+
+    <button id="inc-clear-btn" type="button" class="px-2.5 py-1.5 font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors">
+      Clear filters
+    </button>
+
+    <!-- Table / Board View Toggle -->
+    <div role="group" aria-label="View mode" class="inline-flex items-center p-0.5 rounded bg-background border border-border ml-auto">
+      <span aria-current="page" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-primary-container text-primary font-label text-label-md">
+        <i data-lucide="table-2" class="w-3.5 h-3.5" aria-hidden="true"></i>
+        <span>Table</span>
+      </span>
+      <a href="/incidents/board" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-on-surface-muted hover:text-on-surface font-label text-label-md">
+        <i data-lucide="columns-3" class="w-3.5 h-3.5" aria-hidden="true"></i>
+        <span>Board</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<!-- SUMMARY CHIPS -->
+<section aria-label="Status Summary" class="flex flex-wrap items-center gap-gutter-sm">
+  <button type="button" data-status-chip="all" class="inc-status-chip inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface border border-border text-on-surface font-label text-label-md hover:bg-surface-elevated">
+    <span>All</span><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ data.status_counts['All'] }}</span>
+  </button>
+  <button type="button" data-status-chip="investigating" class="inc-status-chip inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-warning-container border border-warning/30 text-on-warning-container font-label text-label-md">
+    <span class="w-1.5 h-1.5 rounded-full bg-warning"></span><span>Investigating</span><span class="font-mono text-mono-sm tabular-nums">{{ data.status_counts['Investigating'] }}</span>
+  </button>
+  <button type="button" data-status-chip="awaiting-approval" class="inc-status-chip inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-transparent border border-warning text-warning font-label text-label-md">
+    <span>Awaiting Approval</span><span class="font-mono text-mono-sm tabular-nums">{{ data.status_counts['Awaiting Approval'] }}</span>
+  </button>
+  <button type="button" data-status-chip="resolved" class="inc-status-chip inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-md">
+    <span>Resolved</span><span class="font-mono text-mono-sm tabular-nums">{{ data.status_counts['Resolved'] }}</span>
+  </button>
+  <button type="button" data-status-chip="escalated" class="inc-status-chip inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-critical-container border border-critical/30 text-on-critical-container font-label text-label-md">
+    <span>Escalated</span><span class="font-mono text-mono-sm tabular-nums">{{ data.status_counts['Escalated'] }}</span>
+  </button>
+  <button type="button" data-status-chip="rolled-back" class="inc-status-chip inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-critical-container border border-critical/30 text-on-critical-container font-label text-label-md">
+    <span>Rolled Back</span><span class="font-mono text-mono-sm tabular-nums">{{ data.status_counts['Rolled Back'] }}</span>
+  </button>
+</section>
+
+<!-- TABLE VIEW -->
+<section id="table-view-section" aria-label="Incidents Table" class="bg-surface border border-border rounded-md overflow-hidden">
+  <div class="overflow-x-auto">
+    <table class="w-full text-left border-collapse">
+      <thead class="sticky top-0 z-10 bg-surface border-b border-border">
+        <tr>
+          <th scope="col" class="w-10 pl-gutter-md py-3"><input id="select-all-inc" type="checkbox" aria-label="Select all incidents" class="rounded border-border bg-background text-primary focus:ring-primary focus:ring-offset-surface"></th>
+          <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">ID</span></th>
+          <th scope="col" class="px-3 py-3 text-on-surface-muted"><span class="font-label text-label-md uppercase tracking-wider">Title</span></th>
+          <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Service</span></th>
+          <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Severity</span></th>
+          <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Status</span></th>
+          <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Assigned Agent</span></th>
+          <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">TTR</span></th>
+          <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Opened</span></th>
+          <th scope="col" class="w-10 pr-gutter-md py-3"></th>
+        </tr>
+      </thead>
+      <tbody id="inc-table-body" class="divide-y divide-border">
+        {% for inc in data['items'] %}
+        <tr class="hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" onclick="window.location='/incidents/{{ inc.id }}'">
+          <td class="pl-gutter-md py-3"><input type="checkbox" aria-label="Select {{ inc.id }}" onclick="event.stopPropagation()" class="inc-row-check rounded border-border bg-background text-primary focus:ring-primary focus:ring-offset-surface"></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-primary">{{ inc.id }}</span></td>
+          <td class="px-3 py-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="font-body text-body-sm text-on-surface">{{ inc.title }}</span>
+              {% if inc.status == 'Awaiting Approval' %}
+              <span class="px-1.5 py-0.5 rounded-sm bg-warning-container border border-warning/30 text-warning font-label text-label-sm">Needs approval</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">{{ inc.service }}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap">{{ severity_badge(inc.severity) }}</td>
+          <td class="px-3 py-3 whitespace-nowrap">{{ status_chip(inc.status) }}</td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">{{ inc.assigned_agent }}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm {% if inc.ttr_display != '—' %}text-primary{% else %}text-on-surface-muted{% endif %} tabular-nums">{{ inc.ttr_display }}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">{{ inc.opened_at.split(' ')[1][:5] }} UTC</span></td>
+          <td class="pr-gutter-md py-3 text-right"><a href="/incidents/{{ inc.id }}" onclick="event.stopPropagation()" aria-label="Open {{ inc.id }}" class="inline-flex p-1 rounded hover:bg-background text-on-surface-muted"><i data-lucide="arrow-up-right" class="w-4 h-4"></i></a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- FOOTER -->
+  <footer class="px-gutter-lg py-3 border-t border-border flex flex-wrap items-center justify-between gap-gutter-md">
+    <div class="flex items-center gap-gutter-sm">
+      <span class="font-label text-label-md text-on-surface-muted">Rows per page:</span>
+      <select id="inc-per-page" aria-label="Rows per page" class="px-2 py-1 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary">
+        <option value="12" selected>12</option>
+        <option value="25">25</option>
+        <option value="50">50</option>
+      </select>
+      <span id="inc-range-label" class="font-label text-label-md text-on-surface-muted tabular-nums ml-2">1–{{ data['items']|length }} of {{ data.total }}</span>
+    </div>
+
+    <nav aria-label="Pagination" class="flex items-center gap-1">
+      <button id="inc-prev-btn" type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-label text-label-md">Previous</button>
+      <span id="inc-page-num" class="px-2.5 py-1 rounded bg-primary-container border border-primary/30 text-primary font-mono text-mono-sm">1</span>
+      <button id="inc-next-btn" type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-label text-label-md">Next</button>
+    </nav>
+  </footer>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  let page = 1;
+  const searchEl = document.getElementById('inc-search');
+  const statusEl = document.getElementById('inc-status');
+  const sevEl = document.getElementById('inc-severity');
+  const svcEl = document.getElementById('inc-service');
+  const agentEl = document.getElementById('inc-agent');
+  const perPageEl = document.getElementById('inc-per-page');
+  const tbody = document.getElementById('inc-table-body');
+  const rangeEl = document.getElementById('inc-range-label');
+  const pageNumEl = document.getElementById('inc-page-num');
+
+  function sevBadgeHtml(sev) {
+    const cls = (sev === 'Critical' || sev === 'High')
+      ? 'bg-critical-container border-critical/30 text-on-critical-container'
+      : (sev === 'Medium' ? 'bg-warning-container border-warning/30 text-on-warning-container' : 'bg-primary-container border-primary/30 text-on-primary-container');
+    const dot = (sev === 'Critical' || sev === 'High') ? 'bg-critical' : (sev === 'Medium' ? 'bg-warning' : 'bg-primary');
+    return `<span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border font-label text-label-md ${cls}"><span class="w-1.5 h-1.5 rounded-full ${dot}"></span>${AegisUI.escapeHtml(sev)}</span>`;
+  }
+
+  function statusChipHtml(st) {
+    const cls = st === 'Awaiting Approval'
+      ? 'bg-warning-container border-warning/30 text-on-warning-container'
+      : (st === 'Investigating' ? 'bg-surface-elevated border-border text-on-surface'
+      : (st === 'Resolved' ? 'bg-primary-container border-primary/30 text-on-primary-container' : 'bg-critical-container border-critical/30 text-on-critical-container'));
+    return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full border font-label text-label-md ${cls}">${AegisUI.escapeHtml(st)}</span>`;
+  }
+
+  async function loadIncidents() {
+    const params = new URLSearchParams({
+      q: searchEl.value,
+      status: statusEl.value,
+      severity: sevEl.value,
+      service: svcEl.value,
+      agent: agentEl.value,
+      page: String(page),
+      per_page: perPageEl.value,
+    });
+    const res = await fetch(`/api/incidents?${params.toString()}`);
+    const data = await res.json();
+    tbody.innerHTML = data.items.map((inc) => `
+      <tr class="hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" onclick="window.location='/incidents/${encodeURIComponent(inc.id)}'">
+        <td class="pl-gutter-md py-3"><input type="checkbox" onclick="event.stopPropagation()" class="inc-row-check rounded border-border bg-background text-primary"></td>
+        <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-primary">${AegisUI.escapeHtml(inc.id)}</span></td>
+        <td class="px-3 py-3"><div class="flex flex-wrap items-center gap-2"><span class="font-body text-body-sm text-on-surface">${AegisUI.escapeHtml(inc.title)}</span>${inc.status === 'Awaiting Approval' ? '<span class="px-1.5 py-0.5 rounded-sm bg-warning-container border border-warning/30 text-warning font-label text-label-sm">Needs approval</span>' : ''}</div></td>
+        <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">${AegisUI.escapeHtml(inc.service)}</span></td>
+        <td class="px-3 py-3 whitespace-nowrap">${sevBadgeHtml(inc.severity)}</td>
+        <td class="px-3 py-3 whitespace-nowrap">${statusChipHtml(inc.status)}</td>
+        <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">${AegisUI.escapeHtml(inc.assigned_agent)}</span></td>
+        <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm ${inc.ttr_display !== '—' ? 'text-primary' : 'text-on-surface-muted'} tabular-nums">${AegisUI.escapeHtml(inc.ttr_display)}</span></td>
+        <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">${AegisUI.escapeHtml((inc.opened_at || '').split(' ')[1]?.slice(0,5) || '')} UTC</span></td>
+        <td class="pr-gutter-md py-3 text-right"><a href="/incidents/${encodeURIComponent(inc.id)}" onclick="event.stopPropagation()" class="inline-flex p-1 rounded hover:bg-background text-on-surface-muted"><i data-lucide="arrow-up-right" class="w-4 h-4"></i></a></td>
+      </tr>
+    `).join('') || `<tr><td colspan="10" class="p-6 text-center font-body text-body-sm text-on-surface-muted">No incidents match the selected filters.</td></tr>`;
+
+    if (window.lucide) window.lucide.createIcons();
+    const start = data.total === 0 ? 0 : (page - 1) * Number(perPageEl.value) + 1;
+    const end = Math.min(data.total, page * Number(perPageEl.value));
+    rangeEl.textContent = `${start}–${end} of ${data.total}`;
+    pageNumEl.textContent = String(page);
+  }
+
+  let debounce;
+  searchEl.addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(() => { page = 1; loadIncidents(); }, 180); });
+  [statusEl, sevEl, svcEl, agentEl, perPageEl].forEach((el) => el.addEventListener('change', () => { page = 1; loadIncidents(); }));
+  document.getElementById('inc-clear-btn').addEventListener('click', () => {
+    searchEl.value = ''; statusEl.value = 'all'; sevEl.value = 'all'; svcEl.value = 'all'; agentEl.value = 'all'; page = 1; loadIncidents();
+  });
+  document.querySelectorAll('.inc-status-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      statusEl.value = chip.getAttribute('data-status-chip');
+      page = 1;
+      loadIncidents();
+    });
+  });
+  document.getElementById('inc-prev-btn').addEventListener('click', () => { if (page > 1) { page--; loadIncidents(); } });
+  document.getElementById('inc-next-btn').addEventListener('click', () => { page++; loadIncidents(); });
+  document.getElementById('select-all-inc').addEventListener('change', (e) => {
+    document.querySelectorAll('.inc-row-check').forEach((cb) => { cb.checked = e.target.checked; });
+  });
+})();
+</script>
+{% endblock %}

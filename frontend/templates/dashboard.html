@@ -1,0 +1,233 @@
+{% extends "base_console.html" %}
+{% from "_macros.html" import severity_badge, status_chip %}
+
+{% block content %}
+<!-- Page Title -->
+<div class="flex flex-wrap items-end justify-between gap-gutter-md">
+  <div>
+    <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Dashboard</h1>
+    <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted mt-1">
+      Autonomous incident detection, multi-agent triage, and human-approved remediation across production clusters.
+    </p>
+  </div>
+  <span id="dash-updated" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted tabular-nums">Live • Policy {{ policy_version }}</span>
+</div>
+
+<!-- TOP ROW: 4 Stat Cards -->
+<section aria-label="Key Operational Metrics" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-gutter-md items-stretch">
+  <article data-component-id="card-elevated" class="h-full bg-surface border border-border rounded-md p-gutter-md flex flex-col justify-between gap-gutter-sm">
+    <h2 class="font-label text-label-md text-on-surface-muted">Open Incidents</h2>
+    <div class="flex items-center justify-between gap-gutter-sm">
+      <p class="font-headline text-headline-lg text-on-surface tabular-nums">{{ summary.kpis.open_incidents }}</p>
+      <div class="p-2 rounded bg-critical-container border border-critical/30 text-critical shrink-0">
+        <i data-lucide="flame" class="w-4 h-4" aria-hidden="true"></i>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <i data-lucide="trending-up" class="w-3.5 h-3.5 text-critical shrink-0" aria-hidden="true"></i>
+      <span class="font-label text-label-md text-critical tabular-nums">+2 vs yesterday</span>
+    </div>
+  </article>
+
+  <article data-component-id="card-elevated" class="h-full bg-surface border border-border rounded-md p-gutter-md flex flex-col justify-between gap-gutter-sm">
+    <h2 class="font-label text-label-md text-on-surface-muted">Auto-Resolved Today</h2>
+    <div class="flex items-center justify-between gap-gutter-sm">
+      <p class="font-headline text-headline-lg text-on-surface tabular-nums">{{ summary.kpis.auto_resolved_today }}</p>
+      <div class="p-2 rounded bg-primary-container border border-primary/30 text-primary shrink-0">
+        <i data-lucide="check-circle-2" class="w-4 h-4" aria-hidden="true"></i>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <i data-lucide="trending-up" class="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true"></i>
+      <span class="font-label text-label-md text-primary tabular-nums">+14% vs 7d avg</span>
+    </div>
+  </article>
+
+  <article data-component-id="card-elevated" class="h-full bg-surface border border-border rounded-md p-gutter-md flex flex-col justify-between gap-gutter-sm">
+    <h2 class="font-label text-label-md text-on-surface-muted">Awaiting Approval</h2>
+    <div class="flex items-center justify-between gap-gutter-sm">
+      <p class="font-headline text-headline-lg text-on-surface tabular-nums">{{ summary.kpis.awaiting_approval }}</p>
+      <div class="p-2 rounded bg-warning-container border border-warning/30 text-warning shrink-0">
+        <i data-lucide="clock" class="w-4 h-4" aria-hidden="true"></i>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <i data-lucide="alert-circle" class="w-3.5 h-3.5 text-critical shrink-0" aria-hidden="true"></i>
+      <span class="font-label text-label-md text-critical tabular-nums">{{ summary.kpis.high_risk_gates }} high-risk gate(s)</span>
+    </div>
+  </article>
+
+  <article data-component-id="card-elevated" class="h-full bg-surface border border-border rounded-md p-gutter-md flex flex-col justify-between gap-gutter-sm">
+    <h2 class="font-label text-label-md text-on-surface-muted">Avg Time to Resolution</h2>
+    <div class="flex items-center justify-between gap-gutter-sm">
+      <p class="font-headline text-headline-lg text-on-surface tabular-nums">{{ summary.kpis.avg_ttr }}</p>
+      <div class="p-2 rounded bg-primary-container border border-primary/30 text-primary shrink-0">
+        <i data-lucide="activity" class="w-4 h-4" aria-hidden="true"></i>
+      </div>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <i data-lucide="trending-down" class="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true"></i>
+      <span class="font-label text-label-md text-primary tabular-nums">-18% vs last week</span>
+    </div>
+  </article>
+</section>
+
+<!-- MIDDLE ROW: Live Incident Feed (8 cols) + Risk Breakdown (4 cols) -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch">
+  <section aria-labelledby="feed-heading" class="lg:col-span-8 bg-surface border border-border rounded-md overflow-hidden flex flex-col">
+    <div class="px-gutter-lg py-gutter-md border-b border-border flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <h2 id="feed-heading" class="font-headline text-headline-md text-on-surface">Live Incident Feed</h2>
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container">
+          <span class="w-2 h-2 rounded-full bg-primary animate-pulse" aria-hidden="true"></span>
+          <span class="font-label text-label-md">Live</span>
+        </span>
+      </div>
+      <span class="font-label text-label-md text-on-surface-muted">Showing {{ summary.feed|length }} active events</span>
+    </div>
+
+    <div class="overflow-x-auto flex-1">
+      <table class="w-full text-left border-collapse">
+        <thead class="sticky top-0 z-10 bg-surface border-b border-border">
+          <tr>
+            <th scope="col" class="px-gutter-md py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">ID</span></th>
+            <th scope="col" class="px-gutter-md py-3 text-on-surface-muted"><span class="font-label text-label-md uppercase tracking-wider">Title</span></th>
+            <th scope="col" class="px-gutter-md py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Service</span></th>
+            <th scope="col" class="px-gutter-md py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Severity</span></th>
+            <th scope="col" class="px-gutter-md py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Status</span></th>
+            <th scope="col" class="px-gutter-md py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Assigned Agent</span></th>
+            <th scope="col" class="px-gutter-md py-3 text-on-surface-muted text-right whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Opened</span></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-border">
+          {% for row in summary.feed %}
+          <tr class="hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" onclick="window.location='/incidents/{{ row.id }}'">
+            <td class="px-gutter-md py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-primary">{{ row.id }}</span></td>
+            <td class="px-gutter-md py-3"><span class="font-body text-body-sm text-on-surface">{{ row.title }}</span></td>
+            <td class="px-gutter-md py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">{{ row.service }}</span></td>
+            <td class="px-gutter-md py-3 whitespace-nowrap">{{ severity_badge(row.severity) }}</td>
+            <td class="px-gutter-md py-3 whitespace-nowrap">{{ status_chip(row.status) }}</td>
+            <td class="px-gutter-md py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface">{{ row.agent_short }}</span></td>
+            <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ row.opened_at.split(' ')[1][:5] }} UTC</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Risk Breakdown Donut Chart -->
+  <section aria-labelledby="risk-heading" class="lg:col-span-4 bg-surface border border-border rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-lg">
+    <div>
+      <h2 id="risk-heading" class="font-headline text-headline-md text-on-surface">Risk Breakdown</h2>
+      <p class="font-body text-body-sm text-on-surface-muted mt-1">
+        Distribution of {{ summary.risk_breakdown.total }} proposed and executed actions by policy risk tier.
+      </p>
+    </div>
+
+    {% set c_len = 289.03 %}
+    {% set low_len = (summary.risk_breakdown.low.pct / 100.0) * c_len %}
+    {% set med_len = (summary.risk_breakdown.medium.pct / 100.0) * c_len %}
+    {% set high_len = c_len - low_len - med_len %}
+    <div class="flex items-center justify-center py-gutter-sm">
+      <div class="relative w-44 h-44 flex items-center justify-center">
+        <svg viewBox="0 0 120 120" class="w-full h-full -rotate-90" role="img" aria-label="Risk Breakdown Donut Chart">
+          <circle cx="60" cy="60" r="46" fill="none" stroke="#262B35" stroke-width="14"></circle>
+          <circle cx="60" cy="60" r="46" fill="none" stroke="#2DD4A7" stroke-width="14" stroke-dasharray="{{ '%.2f'|format(low_len) }} {{ c_len }}" stroke-dashoffset="0"></circle>
+          <circle cx="60" cy="60" r="46" fill="none" stroke="#F59E0B" stroke-width="14" stroke-dasharray="{{ '%.2f'|format(med_len) }} {{ c_len }}" stroke-dashoffset="-{{ '%.2f'|format(low_len) }}"></circle>
+          <circle cx="60" cy="60" r="46" fill="none" stroke="#F43F5E" stroke-width="14" stroke-dasharray="{{ '%.2f'|format(high_len) }} {{ c_len }}" stroke-dashoffset="-{{ '%.2f'|format(low_len + med_len) }}"></circle>
+        </svg>
+        <div class="absolute inset-0 flex flex-col items-center justify-center text-center">
+          <span class="font-headline text-headline-lg text-on-surface tabular-nums">{{ summary.risk_breakdown.total }}</span>
+          <span class="font-label text-label-md text-on-surface-muted">Total Actions</span>
+        </div>
+      </div>
+    </div>
+
+    <ul class="flex flex-col gap-gutter-sm border-t border-border pt-gutter-md">
+      <li class="flex items-center justify-between">
+        <span class="flex items-center gap-gutter-sm"><span class="w-2.5 h-2.5 rounded-full bg-primary"></span><span class="font-body text-body-sm text-on-surface">Low Risk (Auto-approved)</span></span>
+        <span class="font-mono text-mono-sm text-primary tabular-nums">{{ summary.risk_breakdown.low.pct }}% ({{ summary.risk_breakdown.low.count }})</span>
+      </li>
+      <li class="flex items-center justify-between">
+        <span class="flex items-center gap-gutter-sm"><span class="w-2.5 h-2.5 rounded-full bg-warning"></span><span class="font-body text-body-sm text-on-surface">Medium Risk</span></span>
+        <span class="font-mono text-mono-sm text-warning tabular-nums">{{ summary.risk_breakdown.medium.pct }}% ({{ summary.risk_breakdown.medium.count }})</span>
+      </li>
+      <li class="flex items-center justify-between">
+        <span class="flex items-center gap-gutter-sm"><span class="w-2.5 h-2.5 rounded-full bg-critical"></span><span class="font-body text-body-sm text-on-surface">High Risk (Human gate)</span></span>
+        <span class="font-mono text-mono-sm text-critical tabular-nums">{{ summary.risk_breakdown.high.pct }}% ({{ summary.risk_breakdown.high.count }})</span>
+      </li>
+    </ul>
+  </section>
+</div>
+
+<!-- BOTTOM ROW: 3 Chart Cards -->
+<section aria-label="Performance &amp; Safety Analytics" class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
+  <article data-component-id="card-chart" class="h-full bg-surface border border-border rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+    <header class="flex items-start justify-between gap-gutter-sm">
+      <div>
+        <h2 class="font-headline text-title-md text-on-surface">Triage Accuracy</h2>
+        <p class="font-label text-label-md text-on-surface-muted mt-0.5">Root-cause match rate (7d)</p>
+      </div>
+      <span class="font-mono text-mono-sm text-primary tabular-nums">{{ summary.analytics.triage_accuracy }}</span>
+    </header>
+    <div class="w-full pt-gutter-sm">
+      <svg viewBox="0 0 280 96" class="w-full h-24 overflow-visible" role="img" aria-label="Triage accuracy line chart">
+        <line x1="0" y1="20" x2="280" y2="20" stroke="#262B35" stroke-width="1" stroke-dasharray="3 3"></line>
+        <line x1="0" y1="50" x2="280" y2="50" stroke="#262B35" stroke-width="1" stroke-dasharray="3 3"></line>
+        <line x1="0" y1="80" x2="280" y2="80" stroke="#262B35" stroke-width="1"></line>
+        <polyline fill="none" stroke="#2DD4A7" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="8,66 54,58 100,48 146,52 192,34 238,24 272,18"></polyline>
+        <circle cx="272" cy="18" r="4" fill="#2DD4A7"></circle>
+      </svg>
+      <div class="flex items-center justify-between font-mono text-mono-sm text-on-surface-muted mt-1">
+        <span>Mon</span><span>Wed</span><span>Fri</span><span>Sun</span>
+      </div>
+    </div>
+  </article>
+
+  <article data-component-id="card-chart" class="h-full bg-surface border border-border rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+    <header class="flex items-start justify-between gap-gutter-sm">
+      <div>
+        <h2 class="font-headline text-title-md text-on-surface">Time to Resolution</h2>
+        <p class="font-label text-label-md text-on-surface-muted mt-0.5">Weekly median MTTR</p>
+      </div>
+      <span class="font-mono text-mono-sm text-primary tabular-nums">{{ summary.analytics.avg_ttr }}</span>
+    </header>
+    <div class="w-full pt-gutter-sm">
+      <div class="h-24 flex items-end justify-between gap-gutter-sm border-b border-border pb-1">
+        <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end"><div class="w-full rounded-t bg-warning/70" style="height: 82%;"></div></div>
+        <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end"><div class="w-full rounded-t bg-warning/70" style="height: 70%;"></div></div>
+        <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end"><div class="w-full rounded-t bg-on-surface-muted/60" style="height: 58%;"></div></div>
+        <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end"><div class="w-full rounded-t bg-primary/70" style="height: 46%;"></div></div>
+        <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end"><div class="w-full rounded-t bg-primary/85" style="height: 38%;"></div></div>
+        <div class="flex-1 flex flex-col items-center gap-1 h-full justify-end"><div class="w-full rounded-t bg-primary" style="height: 30%;"></div></div>
+      </div>
+      <div class="flex items-center justify-between font-mono text-mono-sm text-on-surface-muted mt-1">
+        <span>W1</span><span>W2</span><span>W3</span><span>W4</span><span>W5</span><span class="text-primary">W6</span>
+      </div>
+    </div>
+  </article>
+
+  <article data-component-id="card-chart" class="h-full bg-surface border border-border rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+    <header class="flex items-start justify-between gap-gutter-sm">
+      <div>
+        <h2 class="font-headline text-title-md text-on-surface">Unsafe Actions Prevented</h2>
+        <p class="font-label text-label-md text-on-surface-muted mt-0.5">Blocked by policy gates</p>
+      </div>
+      <div class="p-2 rounded bg-critical-container border border-critical/30 text-critical shrink-0">
+        <i data-lucide="shield-ban" class="w-4 h-4" aria-hidden="true"></i>
+      </div>
+    </header>
+    <div class="flex items-end justify-between gap-gutter-md pt-gutter-sm">
+      <div class="flex flex-col">
+        <span class="font-headline text-headline-lg text-on-surface tabular-nums">{{ summary.analytics.unsafe_prevented }}</span>
+        <span class="font-label text-label-md text-on-surface-muted">Gated by policy</span>
+      </div>
+      <svg viewBox="0 0 140 48" class="w-36 h-12 overflow-visible" role="img" aria-label="Sparkline of unsafe actions prevented">
+        <polyline fill="none" stroke="#F43F5E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="4,36 26,28 48,32 70,18 92,24 114,12 136,16"></polyline>
+        <circle cx="136" cy="16" r="3" fill="#F43F5E"></circle>
+      </svg>
+    </div>
+  </article>
+</section>
+{% endblock %}
