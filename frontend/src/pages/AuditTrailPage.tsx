@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Download,
   Lock,
+  RefreshCw,
   Search,
 } from 'lucide-react';
 import { ConsoleShell } from '../components/ConsoleShell';
@@ -12,7 +14,16 @@ import { useAegis } from '../context/AegisContext';
 import { AuditEventType, AuditResult } from '../types/aegis';
 
 export const AuditTrailPage: React.FC = () => {
-  const { auditEvents, totalAuditCount, headHash, navigate, pushToast } = useAegis();
+  const {
+    auditEvents,
+    totalAuditCount,
+    headHash,
+    integrityVerified,
+    verifyAuditChain,
+    navigate,
+    pushToast,
+  } = useAegis();
+  const [verifying, setVerifying] = useState(false);
 
   const [query, setQuery] = useState('');
   const [agentFilter, setAgentFilter] = useState('all');
@@ -74,6 +85,16 @@ export const AuditTrailPage: React.FC = () => {
   };
 
   const handleExportCsv = () => {
+    if (isUnfiltered) {
+      const a = document.createElement('a');
+      a.href = '/api/audit/export.csv';
+      a.download = 'aegisops-audit-trail.csv';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      pushToast('CSV exported', `Downloaded ${totalAuditCount} hash-chained audit events.`, 'primary');
+      return;
+    }
     const header = ['Event ID', 'Timestamp', 'Incident', 'Agent', 'Event Type', 'Risk', 'Details', 'Actor', 'Result'];
     const rows = filteredEvents.map((ev) => [
       ev.id,
@@ -439,16 +460,37 @@ export const AuditTrailPage: React.FC = () => {
           <div className="p-3 rounded bg-background border border-border flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="font-label text-label-md text-on-surface-muted">Hash Chain</span>
-              <span className="inline-flex items-center gap-1 font-label text-label-md text-primary">
-                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                Verified
-              </span>
+              {integrityVerified ? (
+                <span className="inline-flex items-center gap-1 font-label text-label-md text-primary">
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Verified
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 font-label text-label-md text-critical">
+                  <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                  Mismatch
+                </span>
+              )}
             </div>
             <div className="flex items-center justify-between">
               <span className="font-label text-label-md text-on-surface-muted">Head SHA-256</span>
               <span className="font-mono text-mono-sm text-on-surface">{headHash}</span>
             </div>
           </div>
+
+          <button
+            type="button"
+            disabled={verifying}
+            onClick={async () => {
+              setVerifying(true);
+              await verifyAuditChain();
+              setVerifying(false);
+            }}
+            className="w-full inline-flex items-center justify-center gap-gutter-sm px-3 py-2 rounded bg-transparent border border-border hover:bg-surface-elevated text-on-surface disabled:opacity-60 font-label text-label-md transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${verifying ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>{verifying ? 'Verifying Chain…' : 'Verify Hash Chain'}</span>
+          </button>
         </aside>
       </div>
     </ConsoleShell>

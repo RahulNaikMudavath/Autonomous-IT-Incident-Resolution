@@ -44,6 +44,7 @@ export const IncidentDetailPage: React.FC = () => {
     requestMoreEvidence,
     escalateIncident,
     rollbackIncident,
+    fetchIncidentSummary,
     pushToast,
   } = useAegis();
 
@@ -51,11 +52,26 @@ export const IncidentDetailPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<EvidenceTab>('logs');
   const [summaryModalOpen, setSummaryModalOpen] = useState(false);
+  const [remoteSummary, setRemoteSummary] = useState<string | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
 
   useEffect(() => {
     setActiveTab('logs');
     setSummaryModalOpen(false);
-  }, [inc.id]);
+    setRemoteSummary(null);
+  }, [inc?.id]);
+
+  if (!inc) {
+    return (
+      <ConsoleShell activeNav="incident-detail">
+        <div className="bg-surface border border-border rounded-md p-gutter-lg text-center">
+          <p className="font-body text-body-md text-on-surface-muted">
+            Loading live incident details…
+          </p>
+        </div>
+      </ConsoleShell>
+    );
+  }
 
   const buildMarkdownReport = () => {
     const hypothesesText = inc.hypotheses
@@ -92,15 +108,26 @@ ${inc.validation.note}
 `;
   };
 
+  const activeReportText = remoteSummary || buildMarkdownReport();
+
+  const handleOpenSummary = async () => {
+    setSummaryModalOpen(true);
+    setSummaryLoading(true);
+    const liveSummary = await fetchIncidentSummary(inc.id);
+    if (liveSummary) {
+      setRemoteSummary(liveSummary);
+    }
+    setSummaryLoading(false);
+  };
+
   const handleExportReport = () => {
-    downloadTextFile(`${inc.id}-incident-report.md`, buildMarkdownReport());
+    downloadTextFile(`${inc.id}-incident-report.md`, activeReportText);
     pushToast(`Exported ${inc.id} report`, 'Downloaded Markdown incident report.', 'primary');
   };
 
   const handleCopySummary = async () => {
-    const summaryText = buildMarkdownReport();
     try {
-      await navigator.clipboard.writeText(summaryText);
+      await navigator.clipboard.writeText(activeReportText);
       pushToast('Summary copied', `${inc.id} executive summary copied to clipboard.`, 'primary');
     } catch {
       pushToast('Summary ready', 'Use Download Report to save locally.', 'primary');
@@ -712,7 +739,7 @@ ${inc.validation.note}
 
           <button
             type="button"
-            onClick={() => setSummaryModalOpen(true)}
+            onClick={() => void handleOpenSummary()}
             className="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-transparent border border-border hover:bg-surface-elevated text-on-surface transition-colors duration-100 whitespace-nowrap"
           >
             <FileText className="w-4 h-4 text-primary" aria-hidden="true" />
@@ -749,7 +776,7 @@ ${inc.validation.note}
 
             <div className="p-gutter-lg overflow-y-auto">
               <pre className="p-4 rounded bg-background border border-border font-mono text-mono-sm text-on-surface whitespace-pre-wrap leading-relaxed">
-                {buildMarkdownReport()}
+                {summaryLoading && !remoteSummary ? 'Generating executive summary…' : activeReportText}
               </pre>
             </div>
 

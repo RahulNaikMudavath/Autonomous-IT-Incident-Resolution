@@ -16,7 +16,6 @@ import {
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
 import { useAegis } from '../context/AegisContext';
-import { INITIAL_INCIDENTS } from '../data/mockData';
 import { Incident, IncidentStatus, Severity } from '../types/aegis';
 
 type SortField = 'date' | 'severity' | 'status';
@@ -206,26 +205,19 @@ export const IncidentsPage: React.FC = () => {
   }, [search, statusFilter, selectedSeverities, serviceFilter, agentFilter, dateRange]);
 
   const counts = useMemo(() => {
-    const baseInvestigating = INITIAL_INCIDENTS.filter((i) => i.status === 'Investigating').length;
-    const baseResolved = INITIAL_INCIDENTS.filter((i) => i.status === 'Resolved').length;
-    const baseEscalated = INITIAL_INCIDENTS.filter((i) => i.status === 'Escalated').length;
-    const baseRolledBack = INITIAL_INCIDENTS.filter((i) => i.status === 'Rolled Back').length;
-
-    const investigatingDelta =
-      incidents.filter((i) => i.status === 'Investigating').length - baseInvestigating;
+    const investigatingCount = incidents.filter((i) => i.status === 'Investigating').length;
     const awaitingCount = incidents.filter((i) => i.status === 'Awaiting Approval').length;
-    const resolvedDelta = incidents.filter((i) => i.status === 'Resolved').length - baseResolved;
-    const escalatedDelta = incidents.filter((i) => i.status === 'Escalated').length - baseEscalated;
-    const rolledBackDelta =
-      incidents.filter((i) => i.status === 'Rolled Back').length - baseRolledBack;
+    const resolvedCount = incidents.filter((i) => i.status === 'Resolved').length;
+    const escalatedCount = incidents.filter((i) => i.status === 'Escalated').length;
+    const rolledBackCount = incidents.filter((i) => i.status === 'Rolled Back').length;
 
     return {
-      total: 128 + (incidents.length - INITIAL_INCIDENTS.length),
-      investigating: Math.max(0, 12 + investigatingDelta),
+      total: incidents.length,
+      investigating: investigatingCount,
       awaiting: awaitingCount,
-      resolved: Math.max(0, 104 + resolvedDelta),
-      escalated: Math.max(0, 5 + escalatedDelta),
-      rolledBack: Math.max(0, 4 + rolledBackDelta),
+      resolved: resolvedCount,
+      escalated: escalatedCount,
+      rolledBack: rolledBackCount,
     };
   }, [incidents]);
 

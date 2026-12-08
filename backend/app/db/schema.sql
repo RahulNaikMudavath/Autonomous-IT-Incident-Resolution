@@ -144,3 +144,14 @@ CREATE TABLE IF NOT EXISTS evaluation_runs (
     incident_id TEXT NOT NULL DEFAULT 'INC-2041',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    incident_id TEXT NOT NULL,
+    time_label TEXT NOT NULL,
+    tone TEXT NOT NULL DEFAULT 'warning' CHECK (tone IN ('warning', 'critical', 'primary')),
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+

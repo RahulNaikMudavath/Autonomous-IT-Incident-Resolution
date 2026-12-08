@@ -17,6 +17,7 @@ def seed_database(force: bool = False) -> None:
                 return
 
         for table in [
+            "notifications",
             "timeline_events",
             "hypotheses",
             "remediation_steps",
@@ -1166,6 +1167,20 @@ def seed_database(force: bool = False) -> None:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             eval_rows,
+        )
+
+        # 10. Seed Notifications
+        notif_rows = [
+            ("notif-1", "High-risk archive purge awaiting approval on prod-db-02", "INC-2041", "6m ago", "warning", 0, "2026-12-07 19:06:15 UTC"),
+            ("notif-2", "Rolling restart queued for human approval on payments-api", "INC-2040", "11m ago", "critical", 0, "2026-12-07 19:01:18 UTC"),
+            ("notif-3", "TLS leaf rotation staged for edge-ingress-01", "INC-2038", "24m ago", "warning", 0, "2026-12-07 18:18:00 UTC"),
+        ]
+        conn.executemany(
+            """
+            INSERT INTO notifications (id, title, incident_id, time_label, tone, is_read, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            notif_rows,
         )
 
 

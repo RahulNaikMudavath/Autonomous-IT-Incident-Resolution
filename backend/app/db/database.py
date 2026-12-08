@@ -43,8 +43,12 @@ def init_db() -> None:
             r["name"]
             for r in conn.execute("PRAGMA table_info(incidents)").fetchall()
         }
-        if cols and "date_bucket" not in cols:
+        has_notif = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='notifications'"
+        ).fetchone()
+        if (cols and "date_bucket" not in cols) or (cols and not has_notif):
             for tbl in (
+                "notifications",
                 "timeline_events",
                 "hypotheses",
                 "remediation_steps",

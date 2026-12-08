@@ -22,11 +22,21 @@ export const DashboardPage: React.FC = () => {
     openIncidentsCount,
     autoResolvedTodayCount,
     pendingApprovalsCount,
+    dashboardStats,
   } = useAegis();
 
   const [hoveredTier, setHoveredTier] = useState<'low' | 'medium' | 'high' | null>(null);
 
   const feedIncidents = incidents.slice(0, 8);
+  const rb = dashboardStats?.riskBreakdown;
+  const totalRiskActions = rb?.total ?? 0;
+  const lowRisk = rb?.low ?? { count: 0, pct: 0 };
+  const medRisk = rb?.medium ?? { count: 0, pct: 0 };
+  const highRisk = rb?.high ?? { count: 0, pct: 0 };
+  const circumference = 289.03;
+  const lowArc = totalRiskActions > 0 ? (lowRisk.count / totalRiskActions) * circumference : 0;
+  const medArc = totalRiskActions > 0 ? (medRisk.count / totalRiskActions) * circumference : 0;
+  const highArc = totalRiskActions > 0 ? (highRisk.count / totalRiskActions) * circumference : 0;
 
   return (
     <ConsoleShell activeNav="dashboard">
@@ -40,7 +50,7 @@ export const DashboardPage: React.FC = () => {
           </p>
         </div>
         <span className="font-mono text-mono-sm text-on-surface-muted tabular-nums">
-          Updated 2026-12-08 00:39:17 UTC
+          {dashboardStats?.updatedAt ? `Updated ${dashboardStats.updatedAt}` : 'Syncing live state…'}
         </span>
       </div>
 
@@ -110,7 +120,9 @@ export const DashboardPage: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <AlertCircle className="w-3.5 h-3.5 text-critical shrink-0" aria-hidden="true" />
             <span className="font-label text-label-md text-critical tabular-nums">
-              {pendingApprovalsCount > 0 ? '+1 high-risk gate' : 'Queue clear'}
+              {pendingApprovalsCount > 0
+                ? `${dashboardStats?.highRiskGates ?? pendingApprovalsCount} high-risk gate${(dashboardStats?.highRiskGates ?? pendingApprovalsCount) === 1 ? '' : 's'}`
+                : 'Queue clear'}
             </span>
           </div>
         </article>
@@ -124,7 +136,9 @@ export const DashboardPage: React.FC = () => {
             Avg Time to Resolution
           </h2>
           <div className="flex items-center justify-between gap-gutter-sm">
-            <p className="font-headline text-headline-lg text-on-surface tabular-nums">4m 12s</p>
+            <p className="font-headline text-headline-lg text-on-surface tabular-nums">
+              {dashboardStats?.avgTtr ?? '—'}
+            </p>
             <div className="p-2 rounded bg-primary-container border border-primary/30 text-primary shrink-0">
               <Activity className="w-4 h-4" aria-hidden="true" />
             </div>
@@ -248,7 +262,7 @@ export const DashboardPage: React.FC = () => {
               Risk Breakdown
             </h2>
             <p className="font-body text-body-sm text-on-surface-muted mt-1">
-              Distribution of today’s 50 proposed and executed actions by policy risk tier.
+              Distribution of {totalRiskActions} proposed and executed actions by policy risk tier.
             </p>
           </div>
 
@@ -258,7 +272,7 @@ export const DashboardPage: React.FC = () => {
                 viewBox="0 0 120 120"
                 className="w-full h-full -rotate-90"
                 role="img"
-                aria-label="Risk Breakdown Donut Chart: 62% Low, 26% Medium, 12% High"
+                aria-label={`Risk Breakdown Donut Chart: ${lowRisk.pct}% Low, ${medRisk.pct}% Medium, ${highRisk.pct}% High`}
               >
                 <circle cx="60" cy="60" r="46" fill="none" stroke="#262B35" strokeWidth="14" />
                 <circle
@@ -268,7 +282,7 @@ export const DashboardPage: React.FC = () => {
                   fill="none"
                   stroke="#2DD4A7"
                   strokeWidth={hoveredTier === 'low' ? 17 : 14}
-                  strokeDasharray="179.2 289.03"
+                  strokeDasharray={`${lowArc.toFixed(2)} ${circumference}`}
                   strokeDashoffset="0"
                   className="transition-all cursor-pointer"
                   onMouseEnter={() => setHoveredTier('low')}
@@ -281,8 +295,8 @@ export const DashboardPage: React.FC = () => {
                   fill="none"
                   stroke="#F59E0B"
                   strokeWidth={hoveredTier === 'medium' ? 17 : 14}
-                  strokeDasharray="75.15 289.03"
-                  strokeDashoffset="-179.2"
+                  strokeDasharray={`${medArc.toFixed(2)} ${circumference}`}
+                  strokeDashoffset={`-${lowArc.toFixed(2)}`}
                   className="transition-all cursor-pointer"
                   onMouseEnter={() => setHoveredTier('medium')}
                   onMouseLeave={() => setHoveredTier(null)}
@@ -294,8 +308,8 @@ export const DashboardPage: React.FC = () => {
                   fill="none"
                   stroke="#F43F5E"
                   strokeWidth={hoveredTier === 'high' ? 17 : 14}
-                  strokeDasharray="34.68 289.03"
-                  strokeDashoffset="-254.35"
+                  strokeDasharray={`${highArc.toFixed(2)} ${circumference}`}
+                  strokeDashoffset={`-${(lowArc + medArc).toFixed(2)}`}
                   className="transition-all cursor-pointer"
                   onMouseEnter={() => setHoveredTier('high')}
                   onMouseLeave={() => setHoveredTier(null)}
@@ -304,12 +318,12 @@ export const DashboardPage: React.FC = () => {
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
                 <span className="font-headline text-headline-lg text-on-surface tabular-nums">
                   {hoveredTier === 'low'
-                    ? '31'
+                    ? lowRisk.count
                     : hoveredTier === 'medium'
-                    ? '13'
+                    ? medRisk.count
                     : hoveredTier === 'high'
-                    ? '6'
-                    : '50'}
+                    ? highRisk.count
+                    : totalRiskActions}
                 </span>
                 <span className="font-label text-label-md text-on-surface-muted">
                   {hoveredTier === 'low'
@@ -336,7 +350,9 @@ export const DashboardPage: React.FC = () => {
                   Low Risk (Auto-approved)
                 </span>
               </span>
-              <span className="font-mono text-mono-sm text-primary tabular-nums">62% (31)</span>
+              <span className="font-mono text-mono-sm text-primary tabular-nums">
+                {lowRisk.pct}% ({lowRisk.count})
+              </span>
             </li>
             <li
               onMouseEnter={() => setHoveredTier('medium')}
@@ -347,7 +363,9 @@ export const DashboardPage: React.FC = () => {
                 <span className="w-2.5 h-2.5 rounded-full bg-warning" aria-hidden="true" />
                 <span className="font-body text-body-sm text-on-surface">Medium Risk</span>
               </span>
-              <span className="font-mono text-mono-sm text-warning tabular-nums">26% (13)</span>
+              <span className="font-mono text-mono-sm text-warning tabular-nums">
+                {medRisk.pct}% ({medRisk.count})
+              </span>
             </li>
             <li
               onMouseEnter={() => setHoveredTier('high')}
@@ -360,7 +378,9 @@ export const DashboardPage: React.FC = () => {
                   High Risk (Human gate)
                 </span>
               </span>
-              <span className="font-mono text-mono-sm text-critical tabular-nums">12% (6)</span>
+              <span className="font-mono text-mono-sm text-critical tabular-nums">
+                {highRisk.pct}% ({highRisk.count})
+              </span>
             </li>
           </ul>
         </section>
@@ -386,7 +406,9 @@ export const DashboardPage: React.FC = () => {
                 Root-cause match rate (7d)
               </p>
             </div>
-            <span className="font-mono text-mono-sm text-primary tabular-nums">96.4%</span>
+            <span className="font-mono text-mono-sm text-primary tabular-nums">
+              {dashboardStats?.analytics.triageAccuracy ?? '—'}
+            </span>
           </header>
 
           <div className="w-full pt-gutter-sm">
@@ -443,7 +465,9 @@ export const DashboardPage: React.FC = () => {
                 Weekly median MTTR
               </p>
             </div>
-            <span className="font-mono text-mono-sm text-primary tabular-nums">4m 12s</span>
+            <span className="font-mono text-mono-sm text-primary tabular-nums">
+              {dashboardStats?.avgTtr ?? '—'}
+            </span>
           </header>
 
           <div className="w-full pt-gutter-sm">
@@ -497,7 +521,7 @@ export const DashboardPage: React.FC = () => {
           <div className="flex items-end justify-between gap-gutter-md pt-gutter-sm">
             <div className="flex flex-col">
               <span className="font-headline text-headline-lg text-on-surface tabular-nums">
-                19
+                {dashboardStats?.analytics.unsafePrevented ?? 0}
               </span>
               <span className="font-label text-label-md text-on-surface-muted">Last 30 days</span>
             </div>

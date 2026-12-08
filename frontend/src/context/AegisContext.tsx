@@ -1,16 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
-  INITIAL_AGENTS,
-  INITIAL_APPROVALS,
-  INITIAL_AUDIT_EVENTS,
-  INITIAL_INCIDENTS,
-  INITIAL_NOTIFICATIONS,
-  KNOWLEDGE_DOCS,
-} from '../data/mockData';
-import {
   AgentInfo,
   ApprovalRequest,
   AuditEvent,
+  AuditVerificationResult,
+  DashboardStats,
+  EvaluationData,
   Incident,
   KnowledgeDoc,
   NotificationItem,
@@ -40,7 +35,11 @@ interface AegisContextValue {
   auditEvents: AuditEvent[];
   agents: AgentInfo[];
   kbDocs: KnowledgeDoc[];
+  dashboardStats: DashboardStats | null;
+  evaluationData: EvaluationData | null;
+  isLoading: boolean;
   geminiLive: boolean;
+  integrityVerified: boolean;
   notifications: NotificationItem[];
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
@@ -66,6 +65,10 @@ interface AegisContextValue {
   }) => Incident;
   markAllNotificationsRead: () => void;
   resetDemoData: () => void;
+  refreshEvaluation: (range?: string, suite?: string) => Promise<void>;
+  runEvaluationBenchmark: (range?: string, suite?: string) => Promise<void>;
+  verifyAuditChain: () => Promise<AuditVerificationResult | null>;
+  fetchIncidentSummary: (incidentId: string) => Promise<string | null>;
 }
 
 const AegisContext = createContext<AegisContextValue | null>(null);
@@ -126,45 +129,53 @@ function nowFullUtc(): string {
   return d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 }
 
-function shortHashFromCount(count: number): string {
-  const hex = ((count * 2654435761) >>> 0).toString(16).padStart(8, '0');
-  return `${hex.slice(0, 4)}…${hex.slice(4, 8)}`;
-}
-
 export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialNav = parseHash();
   const [route, setRoute] = useState<RoutePath>(initialNav.route);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string>(initialNav.incidentId);
 
-  const [incidents, setIncidents] = useState<Incident[]>(INITIAL_INCIDENTS);
-  const [approvals, setApprovals] = useState<ApprovalRequest[]>(INITIAL_APPROVALS);
-  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>(INITIAL_AUDIT_EVENTS);
-  const [agents, setAgents] = useState<AgentInfo[]>(INITIAL_AGENTS);
-  const [kbDocs, setKbDocs] = useState<KnowledgeDoc[]>(KNOWLEDGE_DOCS);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
+  const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [kbDocs, setKbDocs] = useState<KnowledgeDoc[]>([]);
+  const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
+  const [evaluationData, setEvaluationData] = useState<EvaluationData | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [geminiLive, setGeminiLive] = useState<boolean>(false);
+  const [integrityVerified, setIntegrityVerified] = useState<boolean>(true);
   const [backendHeadHash, setBackendHeadHash] = useState<string | null>(null);
   const [backendAuditTotal, setBackendAuditTotal] = useState<number | null>(null);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const [autoResolvedOffset, setAutoResolvedOffset] = useState(0);
+
+  const applyBootstrapPayload = useCallback((data: Record<string, any>) => {
+    if (Array.isArray(data.incidents)) setIncidents(data.incidents);
+    if (Array.isArray(data.approvals)) setApprovals(data.approvals);
+    if (Array.isArray(data.auditEvents)) setAuditEvents(data.auditEvents);
+    if (Array.isArray(data.agents)) setAgents(data.agents);
+    if (Array.isArray(data.kbDocs)) setKbDocs(data.kbDocs);
+    if (Array.isArray(data.notifications)) setNotifications(data.notifications);
+    if (data.dashboardStats) setDashboardStats(data.dashboardStats);
+    if (data.evaluation) setEvaluationData(data.evaluation);
+    if (data.integrity?.head_sha256_short) setBackendHeadHash(data.integrity.head_sha256_short);
+    if (typeof data.integrity?.verified === 'boolean') setIntegrityVerified(data.integrity.verified);
+    if (typeof data.integrity?.total_events === 'number') setBackendAuditTotal(data.integrity.total_events);
+    if (typeof data.gemini_live === 'boolean') setGeminiLive(data.gemini_live);
+  }, []);
 
   const syncFromBackend = useCallback(async () => {
     try {
       const res = await fetch('/api/bootstrap');
       if (!res.ok) return;
       const data = await res.json();
-      if (Array.isArray(data.incidents) && data.incidents.length > 0) setIncidents(data.incidents);
-      if (Array.isArray(data.approvals)) setApprovals(data.approvals);
-      if (Array.isArray(data.auditEvents)) setAuditEvents(data.auditEvents);
-      if (Array.isArray(data.agents) && data.agents.length > 0) setAgents(data.agents);
-      if (Array.isArray(data.kbDocs) && data.kbDocs.length > 0) setKbDocs(data.kbDocs);
-      if (data.integrity?.head_sha256_short) setBackendHeadHash(data.integrity.head_sha256_short);
-      if (typeof data.integrity?.total_events === 'number') setBackendAuditTotal(data.integrity.total_events);
-      if (typeof data.gemini_live === 'boolean') setGeminiLive(data.gemini_live);
+      applyBootstrapPayload(data);
     } catch {
-      // Fallback to local state if backend is not reachable
+      // Backend temporarily unreachable
+    } finally {
+      setIsLoading(false);
     }
-  }, []);
+  }, [applyBootstrapPayload]);
 
   useEffect(() => {
     void syncFromBackend();
@@ -211,7 +222,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const appendAudit = useCallback((event: Omit<AuditEvent, 'id' | 'timestamp' | 'dateBucket'>) => {
     setAuditEvents((prev) => {
-      const nextNum = 98413 + prev.length - INITIAL_AUDIT_EVENTS.length;
+      const nextNum = 98403 + prev.length;
       const newEvent: AuditEvent = {
         ...event,
         id: `evt_${nextNum}`,
@@ -301,8 +312,6 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setNotifications((prev) =>
         prev.map((n) => (n.incidentId === incidentId ? { ...n, read: true } : n))
       );
-
-      setAutoResolvedOffset((n) => n + 1);
     },
     []
   );
@@ -782,8 +791,6 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           },
           ...prev,
         ]);
-      } else {
-        setAutoResolvedOffset((n) => n + 1);
       }
 
       appendAudit({
@@ -827,45 +834,98 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    void fetch('/api/notifications/read-all', { method: 'POST' }).catch(() => {});
   }, []);
 
   const resetDemoData = useCallback(() => {
-    setIncidents(INITIAL_INCIDENTS);
-    setApprovals(INITIAL_APPROVALS);
-    setAuditEvents(INITIAL_AUDIT_EVENTS);
-    setAgents(INITIAL_AGENTS);
-    setKbDocs(KNOWLEDGE_DOCS);
-    setAutoResolvedOffset(0);
-    pushToast('Demo environment reset', 'Restored initial simulated production state.', 'primary');
+    pushToast('Resetting environment…', 'Restoring initial production seed state.', 'primary');
     void fetch('/api/reset', { method: 'POST' })
-      .then(() => syncFromBackend())
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) {
+          applyBootstrapPayload(data);
+        } else {
+          void syncFromBackend();
+        }
+        pushToast('Demo environment reset', 'Restored initial simulated production state.', 'primary');
+      })
       .catch(() => {});
-  }, [pushToast, syncFromBackend]);
+  }, [applyBootstrapPayload, pushToast, syncFromBackend]);
 
-  const openIncidentsCount = useMemo(() => {
-    const activeCount = incidents.filter(
-      (i) => i.status !== 'Resolved' && i.status !== 'Rolled Back'
-    ).length;
-    // Base open incidents displayed in Stitch is 12; reflect live deltas cleanly
-    const initialActive = INITIAL_INCIDENTS.filter(
-      (i) => i.status !== 'Resolved' && i.status !== 'Rolled Back'
-    ).length;
-    return Math.max(0, 12 + (activeCount - initialActive));
-  }, [incidents]);
+  const refreshEvaluation = useCallback(async (range = '7d', suite = 'all') => {
+    try {
+      const params = new URLSearchParams({ range, suite });
+      const res = await fetch(`/api/evaluation?${params.toString()}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as EvaluationData;
+      setEvaluationData(data);
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
 
-  const autoResolvedTodayCount = useMemo(() => 38 + autoResolvedOffset, [autoResolvedOffset]);
+  const runEvaluationBenchmark = useCallback(
+    async (range = '7d', suite = 'all') => {
+      try {
+        const params = new URLSearchParams({ range, suite });
+        const res = await fetch(`/api/evaluation/run?${params.toString()}`, { method: 'POST' });
+        if (!res.ok) return;
+        const data = (await res.json()) as EvaluationData;
+        setEvaluationData(data);
+        pushToast('Evaluation suite completed', `Evaluated ${data.scenarios.length} benchmark scenarios.`, 'primary');
+      } catch {
+        pushToast('Evaluation failed', 'Could not reach evaluation endpoint.', 'critical');
+      }
+    },
+    [pushToast]
+  );
+
+  const verifyAuditChain = useCallback(async (): Promise<AuditVerificationResult | null> => {
+    try {
+      const res = await fetch('/api/audit/verify');
+      if (!res.ok) return null;
+      const result = (await res.json()) as AuditVerificationResult;
+      setIntegrityVerified(result.verified);
+      setBackendHeadHash(result.head_sha256_short);
+      setBackendAuditTotal(result.total_events);
+      pushToast(
+        result.verified ? 'Hash chain verified' : 'Hash chain integrity alert',
+        `${result.total_events} audit events • head ${result.head_sha256_short}`,
+        result.verified ? 'primary' : 'critical'
+      );
+      return result;
+    } catch {
+      return null;
+    }
+  }, [pushToast]);
+
+  const fetchIncidentSummary = useCallback(async (incidentId: string): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/summary`);
+      if (!res.ok) return null;
+      const data = (await res.json()) as { summary?: string };
+      return data.summary || null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const openIncidentsCount = useMemo(
+    () =>
+      incidents.filter((i) => i.status !== 'Resolved' && i.status !== 'Rolled Back').length,
+    [incidents]
+  );
+
+  const autoResolvedTodayCount = useMemo(
+    () => incidents.filter((i) => i.status === 'Resolved').length,
+    [incidents]
+  );
   const pendingApprovalsCount = approvals.length;
   const totalAuditCount = useMemo(
-    () =>
-      backendAuditTotal !== null
-        ? 1284 + Math.max(0, backendAuditTotal - INITIAL_AUDIT_EVENTS.length)
-        : 1284 + (auditEvents.length - INITIAL_AUDIT_EVENTS.length),
+    () => (backendAuditTotal !== null ? backendAuditTotal : auditEvents.length),
     [auditEvents.length, backendAuditTotal]
   );
-  const headHash = useMemo(
-    () => backendHeadHash || shortHashFromCount(totalAuditCount),
-    [backendHeadHash, totalAuditCount]
-  );
+  const headHash = useMemo(() => backendHeadHash || '0000…0000', [backendHeadHash]);
 
   const value: AegisContextValue = {
     route,
@@ -876,7 +936,11 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     auditEvents,
     agents,
     kbDocs,
+    dashboardStats,
+    evaluationData,
+    isLoading,
     geminiLive,
+    integrityVerified,
     notifications,
     toasts,
     dismissToast,
@@ -896,6 +960,10 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     injectSimulatedIncident,
     markAllNotificationsRead,
     resetDemoData,
+    refreshEvaluation,
+    runEvaluationBenchmark,
+    verifyAuditChain,
+    fetchIncidentSummary,
   };
 
   return <AegisContext.Provider value={value}>{children}</AegisContext.Provider>;

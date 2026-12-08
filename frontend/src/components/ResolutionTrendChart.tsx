@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { RESOLUTION_TREND_30D } from '../data/mockData';
+import { useAegis } from '../context/AegisContext';
 import { ResolutionTrendPoint } from '../types/aegis';
 
 type WindowRange = '30d' | '14d' | '7d';
@@ -91,24 +91,36 @@ const ResolutionTooltip: React.FC<CustomTooltipProps> = ({
 };
 
 export const ResolutionTrendChart: React.FC = () => {
+  const { dashboardStats } = useAegis();
   const [windowRange, setWindowRange] = useState<WindowRange>('30d');
   const [comparisonMode, setComparisonMode] = useState<ComparisonMode>('p95');
 
   const chartData = useMemo(() => {
-    if (windowRange === '7d') return RESOLUTION_TREND_30D.slice(-7);
-    if (windowRange === '14d') return RESOLUTION_TREND_30D.slice(-14);
-    return RESOLUTION_TREND_30D;
-  }, [windowRange]);
+    const series = dashboardStats?.resolutionTrend ?? [];
+    if (windowRange === '7d') return series.slice(-7);
+    if (windowRange === '14d') return series.slice(-14);
+    return series;
+  }, [dashboardStats, windowRange]);
 
   const summary = useMemo(() => {
+    if (chartData.length === 0) {
+      return {
+        latestMedian: '—',
+        latestP95: '—',
+        avgMedian: '—',
+        totalResolved: 0,
+        deltaPct: 0,
+      };
+    }
     const first = chartData[0];
     const latest = chartData[chartData.length - 1];
     const avgMedian =
       chartData.reduce((acc, pt) => acc + pt.medianMinutes, 0) / chartData.length;
     const totalResolved = chartData.reduce((acc, pt) => acc + pt.incidentsResolved, 0);
-    const deltaPct = first
-      ? Math.round(((latest.medianMinutes - first.medianMinutes) / first.medianMinutes) * 1000) / 10
-      : 0;
+    const deltaPct =
+      first && first.medianMinutes > 0
+        ? Math.round(((latest.medianMinutes - first.medianMinutes) / first.medianMinutes) * 1000) / 10
+        : 0;
 
     return {
       latestMedian: formatMinutesAsDuration(latest.medianMinutes),
