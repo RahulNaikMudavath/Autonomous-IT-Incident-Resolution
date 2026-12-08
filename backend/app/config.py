@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     )
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     app_env: str = "simulated"
     database_path: str = str(BASE_DIR / "backend" / "data" / "aegisops.db")
     policy_version: str = "v2.4-strict"

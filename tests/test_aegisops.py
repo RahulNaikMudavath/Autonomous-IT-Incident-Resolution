@@ -17,6 +17,9 @@ def client(tmp_path: Path, monkeypatch):
     from backend.app.db.seed import seed_database
     seed_database(force=True)
 
+    from backend.app.api.routes import orchestrator
+    orchestrator.gemini.configure("")
+
     from backend.app.main import app
     with TestClient(app) as c:
         yield c
