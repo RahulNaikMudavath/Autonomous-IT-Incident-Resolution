@@ -6,8 +6,9 @@ from backend.app.config import settings
 from backend.app.db.database import db_session
 from backend.app.services.audit import AuditService, utc_hms, utc_iso
 from backend.app.services.gemini_client import GeminiService
-from backend.app.services.policy import PolicyEngine
+from backend.app.services.policy import PolicyEngine, TOOL_POLICY_CATALOG
 from backend.app.services.rag import KnowledgeBaseRAG
+from backend.app.services.tools import AutomationTool, MonitoringTool, TicketingTool
 
 SCENARIO_PRESETS: dict[str, dict[str, Any]] = {
     "disk-full": {
@@ -257,6 +258,42 @@ class MultiAgentOrchestrator:
         self.rag = KnowledgeBaseRAG(self.gemini)
         self.policy = PolicyEngine(settings.policy_version)
         self.audit = AuditService()
+        self.monitoring = MonitoringTool()
+        self.ticketing = TicketingTool()
+        self.automation = AutomationTool(self.monitoring)
+
+    def _insert_notification(self, title: str, incident_id: str, tone: str = "warning") -> None:
+        nid = f"notif-{incident_id}-{utc_hms().replace(':', '')}"
+        with db_session() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO notifications (id, title, incident_id, time_label, tone, is_read, created_at)
+                VALUES (?, ?, ?, 'just now', ?, 0, ?)
+                """,
+                (nid, title, incident_id, tone, utc_iso()),
+            )
+
+    def _mark_incident_notifications_read(self, incident_id: str) -> None:
+        with db_session() as conn:
+            conn.execute("UPDATE notifications SET is_read = 1 WHERE incident_id = ?", (incident_id,))
+
+    def _bump_agents(self, entries: list[tuple[str, str, str]]) -> None:
+        """Increment live task counters and append log lines for executed agents."""
+        now_t = utc_hms()[:8]
+        with db_session() as conn:
+            for agent_id, level, msg in entries:
+                row = conn.execute(
+                    "SELECT tasks_count, recent_logs_json FROM agents WHERE id = ?",
+                    (agent_id,),
+                ).fetchone()
+                if not row:
+                    continue
+                logs = json.loads(row["recent_logs_json"] or "[]")
+                logs.insert(0, {"ts": now_t, "level": level, "msg": msg})
+                conn.execute(
+                    "UPDATE agents SET tasks_count = ?, recent_logs_json = ? WHERE id = ?",
+                    (int(row["tasks_count"]) + 1, json.dumps(logs[:8]), agent_id),
+                )
 
     def _next_incident_id(self, prefix: str = "INC") -> str:
         with db_session() as conn:
@@ -279,6 +316,7 @@ class MultiAgentOrchestrator:
         target_service: str | None = None,
         severity: str | None = None,
         require_human_approval: bool = True,
+        simulate_validation_failure: bool = False,
         prefix: str = "INC",
         actor: str = "Alex Kim",
         incident_id_override: str | None = None,
@@ -289,8 +327,15 @@ class MultiAgentOrchestrator:
         inc_id = incident_id_override or self._next_incident_id(prefix)
         opened_at = utc_iso()
 
-        # Step 1 & 2: Orchestrator + Triage & Correlation
+        # Step 1 & 2: Monitoring alert ingestion + Triage & Correlation
         title = preset["title_tpl"].format(service=service)
+        self.monitoring.record_alert_signal(
+            service=service,
+            raw_alerts=[title, f"{scenario_key} anomaly detected on {service}"],
+            raw_logs=preset["logs"],
+            scenario_hint=scenario_key,
+        )
+        related_tickets = self.ticketing.find_related_tickets(service, preset["kb_query"])
         rag_res = self.rag.search(preset["kb_query"], top_k=3)
         kb_hits = [d["doc_id"] for d in rag_res["results"]]
 
@@ -340,6 +385,203 @@ class MultiAgentOrchestrator:
             if decision.requires_human_approval and blocked_step is None:
                 blocked_step = steps[-1]
 
+        return self._finalize_incident_record(
+            inc_id=inc_id,
+            title=title,
+            service=service,
+            service_detail=f"{service} (Simulated Cluster)",
+            severity=sev,
+            opened_at=opened_at,
+            kb_query=preset["kb_query"],
+            kb_hits=kb_hits,
+            rag_res=rag_res,
+            related_tickets=related_tickets,
+            logs=preset["logs"],
+            root_cause=rca.get("root_cause", preset["root_cause"]),
+            summary_text=rca.get("summary", fallback_rca["summary"]),
+            hypotheses=hypotheses,
+            steps=steps,
+            blocked_step=blocked_step,
+            approval_action=preset["approval_action"].format(service=service),
+            expected_impact=preset["expected_impact"],
+            validation_checks=preset["validation_checks"],
+            is_simulated=1,
+            simulate_validation_failure=simulate_validation_failure,
+            preset=preset,
+        )
+
+    def ingest_custom_incident(
+        self,
+        title: str,
+        service: str,
+        severity: str = "High",
+        raw_alerts: list[str] | None = None,
+        raw_logs: list[str] | None = None,
+        require_human_approval: bool = True,
+        simulate_validation_failure: bool = False,
+        actor: str = "AlertWebhook",
+    ) -> dict[str, Any]:
+        """Ingest a live custom alert/ticket and execute the full 6-agent pipeline."""
+        inc_id = self._next_incident_id("INC")
+        opened_at = utc_iso()
+        alerts_list = [a.strip() for a in (raw_alerts or []) if a.strip()] or [title]
+        log_entries = [
+            {
+                "line": ln if "[" in ln else f"{utc_hms()[:8]} [{service}] WARN {ln}",
+                "tone": "critical" if ("error" in ln.lower() or "fail" in ln.lower() or "panic" in ln.lower()) else "warning",
+            }
+            for ln in (raw_logs or [])
+            if ln.strip()
+        ] or [{"line": f"{utc_hms()[:8]} [{service}] WARN {alerts_list[0]}", "tone": "warning"}]
+
+        telemetry = self.monitoring.record_alert_signal(
+            service=service,
+            raw_alerts=alerts_list,
+            raw_logs=log_entries,
+            scenario_hint=f"{title} {' '.join(raw_logs or [])}",
+        )
+        related_tickets = self.ticketing.find_related_tickets(service, title)
+
+        kb_query = f"{service} {title} {' '.join(alerts_list[:2])}"
+        rag_res = self.rag.search(kb_query, top_k=3)
+        kb_hits = [d["doc_id"] for d in rag_res["results"]]
+
+        hint = f"{title} {' '.join(alerts_list)} {' '.join(raw_logs or [])}".lower()
+        if "disk" in hint or "/var/log" in hint or "storage" in hint:
+            default_key = "disk-full"
+        elif "cpu" in hint or "load" in hint or "scale" in hint:
+            default_key = "cpu-spike"
+        elif "tls" in hint or "ssl" in hint or "cert" in hint:
+            default_key = "ssl-expired"
+        elif "mem" in hint or "heap" in hint or "oom" in hint:
+            default_key = "memory-leak"
+        elif "deploy" in hint or "canary" in hint or "502" in hint:
+            default_key = "failed-deploy"
+        elif "crash" in hint or "restart" in hint:
+            default_key = "service-crash"
+        else:
+            default_key = "cpu-spike"
+
+        preset = SCENARIO_PRESETS[default_key]
+        fallback_plan = {
+            "root_cause": preset["root_cause"],
+            "hypotheses": preset["hypotheses"],
+            "summary": f"Multi-agent investigation correlated {len(alerts_list)} alert(s) on {service} using {', '.join(kb_hits)}.",
+            "recommended_tools": [s["tool_name"] for s in preset["steps"]],
+        }
+        ai_plan = self.gemini.generate_json(
+            system_prompt=(
+                "You are the AegisOps Orchestrator & RCA engine. Given raw alerts, logs, telemetry, and retrieved KB runbooks, "
+                "return strict JSON with keys: 'root_cause' (string), 'hypotheses' (list of 2-3 {title, confidence_pct}), "
+                "'summary' (concise string), and 'recommended_tools' (list of 2-3 valid tool names chosen strictly from: "
+                + ", ".join(sorted(TOOL_POLICY_CATALOG.keys()))
+                + ")."
+            ),
+            user_prompt=json.dumps({
+                "title": title,
+                "service": service,
+                "severity": severity,
+                "alerts": alerts_list,
+                "logs": log_entries,
+                "telemetry": telemetry,
+                "kb_docs": [{"doc_id": d["doc_id"], "title": d["title"], "summary": d["summary"]} for d in rag_res["results"]],
+            }),
+            fallback=fallback_plan,
+        )
+        hypotheses = ai_plan.get("hypotheses") or fallback_plan["hypotheses"]
+
+        raw_tools = ai_plan.get("recommended_tools") or fallback_plan["recommended_tools"]
+        valid_tools = [t for t in raw_tools if t in TOOL_POLICY_CATALOG]
+        if not valid_tools:
+            valid_tools = fallback_plan["recommended_tools"]
+
+        steps = []
+        blocked_step = None
+        for idx, tool_name in enumerate(valid_tools[:3], start=1):
+            preset_step = preset["steps"][min(idx - 1, len(preset["steps"]) - 1)]
+            decision = self.policy.evaluate(
+                agent_id="executor",
+                tool_name=tool_name,
+                require_human_approval_for_high_risk=require_human_approval,
+            )
+            step_status = "Needs Approval" if decision.requires_human_approval else "Executed"
+            step_title = (
+                preset_step["title"].format(service=service)
+                if preset_step["tool_name"] == tool_name
+                else f"{idx}. Execute {tool_name} on {service}"
+            )
+            steps.append({
+                "step_order": idx,
+                "title": step_title,
+                "risk_tier": decision.risk_tier,
+                "tool_name": tool_name,
+                "policy_label": decision.reason,
+                "rollback_spec": preset_step["rollback_spec"],
+                "status": step_status,
+            })
+            if decision.requires_human_approval and blocked_step is None:
+                blocked_step = steps[-1]
+
+        return self._finalize_incident_record(
+            inc_id=inc_id,
+            title=title,
+            service=service,
+            service_detail=f"{service} (Live Telemetry)",
+            severity=severity,
+            opened_at=opened_at,
+            kb_query=kb_query,
+            kb_hits=kb_hits,
+            rag_res=rag_res,
+            related_tickets=related_tickets,
+            logs=log_entries,
+            root_cause=ai_plan.get("root_cause", fallback_plan["root_cause"]),
+            summary_text=ai_plan.get("summary", fallback_plan["summary"]),
+            hypotheses=hypotheses,
+            steps=steps,
+            blocked_step=blocked_step,
+            approval_action=(blocked_step["title"] if blocked_step else preset["approval_action"].format(service=service)),
+            expected_impact=preset["expected_impact"],
+            validation_checks=preset["validation_checks"],
+            is_simulated=0,
+            simulate_validation_failure=simulate_validation_failure,
+            preset=preset,
+            actor=actor,
+        )
+
+    def _finalize_incident_record(
+        self,
+        *,
+        inc_id: str,
+        title: str,
+        service: str,
+        service_detail: str,
+        severity: str,
+        opened_at: str,
+        kb_query: str,
+        kb_hits: list[str],
+        rag_res: dict[str, Any],
+        related_tickets: list[dict[str, str]],
+        logs: list[dict[str, str]],
+        root_cause: str,
+        summary_text: str,
+        hypotheses: list[dict[str, Any]],
+        steps: list[dict[str, Any]],
+        blocked_step: dict[str, Any] | None,
+        approval_action: str,
+        expected_impact: str,
+        validation_checks: list[dict[str, str]],
+        is_simulated: int,
+        simulate_validation_failure: bool,
+        preset: dict[str, Any],
+        actor: str = "simulator-lab",
+    ) -> dict[str, Any]:
+        validation_passed = True
+        ts_now = utc_hms()
+        timeline: list[tuple[str, str, str, str, str, str]] = [
+            ("Triage Agent", ts_now, f"Correlated alerts and telemetry signals for {service}", f'correlate_alerts(service="{service}", window="15m")', f"→ grouped signals into {inc_id}", "primary"),
+            ("Investigation Agent", ts_now, f"Retrieved {len(kb_hits)} KB docs and ranked root-cause hypotheses", f'search_knowledge_base(query="{kb_query[:60]}", top_k=3)', f"→ matched {kb_hits}; top hypothesis {hypotheses[0]['confidence_pct']}%", "primary"),
+        ]
+
         if blocked_step:
             final_status = "Awaiting Approval"
             assigned_agent = "Remediation Planner"
@@ -354,40 +596,92 @@ class MultiAgentOrchestrator:
                 {"name": "Executor", "status": "Pending", "tone": "muted"},
                 {"name": "Validation", "status": "Pending", "tone": "muted"},
             ]
+            timeline.append(
+                ("Remediation Planner", ts_now, f"Generated {len(steps)}-step plan; paused for human approval on Step {blocked_step['step_order']}", f'request_human_approval(incident="{inc_id}", tool="{blocked_step["tool_name"]}", risk="{blocked_step["risk_tier"]}")', "→ awaiting operator sign-off in Approvals queue", "warning")
+            )
+            validation = {
+                "badge": "Projected Post-Execution",
+                "description": "Health checks will run automatically after Executor completes gated step.",
+                "checks": validation_checks,
+            }
         else:
-            final_status = "Resolved"
-            assigned_agent = "Validation & Reporting"
-            agent_short = "validator-01"
-            ttr_sec = 218
-            ttr_disp = "3m 38s"
-            pipeline = [
-                {"name": "Orchestrator", "status": "Completed", "tone": "primary"},
-                {"name": "Triage", "status": "Completed", "tone": "primary"},
-                {"name": "Investigation", "status": "Completed", "tone": "primary"},
-                {"name": "Remediation Planner", "status": "Completed", "tone": "primary"},
-                {"name": "Executor", "status": "Completed", "tone": "primary"},
-                {"name": "Validation", "status": "Completed", "tone": "primary"},
-            ]
+            self.automation.capture_snapshot(service)
+            exec_outputs: list[str] = []
+            for st in steps:
+                exec_res = self.automation.execute_tool(st["tool_name"], service)
+                exec_outputs.append(exec_res["output"])
+            timeline.append(
+                ("Executor", ts_now, f"Executed {len(steps)} policy-approved remediation step(s)", f'execute_plan(incident="{inc_id}", steps={len(steps)})', f"→ {'; '.join(exec_outputs)}", "primary")
+            )
+
+            probe = self.monitoring.health_probe(service, force_fail=simulate_validation_failure)
+            validation_passed = bool(probe["healthy"])
+            if validation_passed:
+                final_status = "Resolved"
+                assigned_agent = "Validation & Reporting"
+                agent_short = "validator-01"
+                ttr_sec = 198
+                ttr_disp = "3m 18s"
+                pipeline = [
+                    {"name": "Orchestrator", "status": "Completed", "tone": "primary"},
+                    {"name": "Triage", "status": "Completed", "tone": "primary"},
+                    {"name": "Investigation", "status": "Completed", "tone": "primary"},
+                    {"name": "Remediation Planner", "status": "Completed", "tone": "primary"},
+                    {"name": "Executor", "status": "Completed", "tone": "primary"},
+                    {"name": "Validation", "status": "Completed", "tone": "primary"},
+                ]
+                timeline.append(
+                    ("Validation & Reporting", ts_now, "Verified post-fix health probes and SLO recovery", f'slo_verify(service="{service}")', f"→ {probe['reason']}", "primary")
+                )
+                validation = {
+                    "badge": "Verified Recovered",
+                    "description": probe["reason"],
+                    "checks": validation_checks,
+                }
+            else:
+                self.automation.rollback_service(service)
+                self.ticketing.page_oncall(inc_id, probe["reason"])
+                for st in steps:
+                    st["status"] = "Rolled Back"
+                final_status = "Rolled Back"
+                assigned_agent = "Executor"
+                agent_short = "executor-01"
+                ttr_sec = 264
+                ttr_disp = "4m 24s"
+                pipeline = [
+                    {"name": "Orchestrator", "status": "Completed", "tone": "primary"},
+                    {"name": "Triage", "status": "Completed", "tone": "primary"},
+                    {"name": "Investigation", "status": "Completed", "tone": "primary"},
+                    {"name": "Remediation Planner", "status": "Completed", "tone": "primary"},
+                    {"name": "Executor", "status": "Rolled Back", "tone": "critical"},
+                    {"name": "Validation", "status": "Failed", "tone": "critical"},
+                ]
+                timeline.append(
+                    ("Validation & Reporting", ts_now, "Post-remediation SLO probe failed; initiated automatic rollback", f'health_probe(service="{service}")', f"→ {probe['reason']}", "critical")
+                )
+                timeline.append(
+                    ("Executor", ts_now, "Restored pre-change snapshot and paged on-call SRE", f'rollback_service(service="{service}")', "→ snapshot restored cleanly; paged sre-primary", "critical")
+                )
+                validation = {
+                    "badge": "Validation Failed — Rolled Back",
+                    "description": f"{probe['reason']}. Pre-change state restored automatically.",
+                    "checks": validation_checks,
+                }
 
         evidence = {
-            "logs": preset["logs"],
+            "logs": logs,
             "metrics": [
-                {"label": "Affected Service", "value": service, "tone": "warning", "sub": f"Severity: {sev}"},
-                {"label": "Root Cause", "value": rca.get("root_cause", preset["root_cause"]), "tone": "critical", "sub": f"{hypotheses[0]['confidence_pct']}% confidence"},
+                {"label": "Affected Service", "value": service, "tone": "warning", "sub": f"Severity: {severity}"},
+                {"label": "Root Cause", "value": root_cause, "tone": "critical", "sub": f"{hypotheses[0]['confidence_pct']}% confidence"},
                 {"label": "KB Grounding", "value": kb_hits[0] if kb_hits else "RB-104", "tone": "primary", "sub": f"{len(kb_hits)} docs matched"},
             ],
-            "tickets": [{"id": "INC-1904", "title": f"Historical precedent for {service}", "status": "Resolved"}],
+            "tickets": related_tickets,
             "runbook": {
                 "id": kb_hits[0] if kb_hits else "RB-104",
                 "title": f"{kb_hits[0] if kb_hits else 'RB-104'} • Automated Grounded Runbook",
                 "match": "96% historical match",
-                "excerpt": rag_res["results"][0]["summary"] if rag_res["results"] else preset["root_cause"],
+                "excerpt": rag_res["results"][0]["summary"] if rag_res["results"] else root_cause,
             },
-        }
-        validation = {
-            "badge": "Projected Post-Execution" if blocked_step else "Verified Recovered",
-            "description": "Health checks will run automatically after Executor completes gated step." if blocked_step else "Validation agent confirmed SLO metrics recovered to baseline.",
-            "checks": preset["validation_checks"],
         }
 
         with db_session() as conn:
@@ -403,8 +697,8 @@ class MultiAgentOrchestrator:
                     inc_id,
                     title,
                     service,
-                    f"{service} (Simulated Cluster)",
-                    sev,
+                    service_detail,
+                    severity,
                     final_status,
                     assigned_agent,
                     agent_short,
@@ -414,30 +708,13 @@ class MultiAgentOrchestrator:
                     "just now",
                     "24h",
                     None if blocked_step else opened_at,
-                    1,
-                    rca.get("summary", fallback_rca["summary"]),
+                    is_simulated,
+                    summary_text,
                     json.dumps(pipeline),
                     json.dumps(evidence),
                     json.dumps(validation),
                 ),
             )
-
-            ts_now = utc_hms()
-            timeline = [
-                ("Triage Agent", ts_now, "Triage grouped 14 correlated signals into 1 incident", f'correlate_alerts(service="{service}", window="15m")', f"→ grouped 14 alerts into {inc_id}", "primary"),
-                ("Investigation Agent", ts_now, f"Investigation retrieved {len(kb_hits)} KB docs and ranked root-cause hypotheses", f'search_knowledge_base(query="{preset["kb_query"]}", top_k=3)', f"→ matched {kb_hits}; top hypothesis {hypotheses[0]['confidence_pct']}%", "primary"),
-            ]
-            if blocked_step:
-                timeline.append(
-                    ("Remediation Planner", ts_now, f"Generated {len(steps)}-step plan; paused for human approval on Step {blocked_step['step_order']}", f'request_human_approval(incident="{inc_id}", tool="{blocked_step["tool_name"]}", risk="{blocked_step["risk_tier"]}")', "→ awaiting operator sign-off in Approvals queue", "warning")
-                )
-            else:
-                timeline.append(
-                    ("Executor", ts_now, f"Executed {len(steps)} policy-approved remediation steps", f'execute_plan(incident="{inc_id}")', "→ all steps succeeded; handed off to Validation", "primary")
-                )
-                timeline.append(
-                    ("Validation & Reporting", ts_now, "Verified post-fix health probes and recorded summary", f'slo_verify(service="{service}")', "→ SLO recovery confirmed", "primary")
-                )
 
             for ag, t_s, msg, tc, to, tone in timeline:
                 conn.execute(
@@ -473,9 +750,9 @@ class MultiAgentOrchestrator:
                         blocked_step["step_order"],
                         blocked_step["risk_tier"] if blocked_step["risk_tier"] in ("Medium", "High") else "High",
                         "planner-01",
-                        preset["approval_action"].format(service=service),
-                        rca.get("summary", fallback_rca["summary"]),
-                        preset["expected_impact"],
+                        approval_action,
+                        summary_text,
+                        expected_impact,
                         blocked_step["rollback_spec"],
                         opened_at,
                         "Just now",
@@ -483,16 +760,26 @@ class MultiAgentOrchestrator:
                     ),
                 )
 
-        # Record immutable audit entries
+        agent_updates = [
+            ("orchestrator", "INFO", f"Dispatched multi-agent workflow for {inc_id} ({service})"),
+            ("triage", "INFO", f"Correlated incoming signals into {inc_id} ({severity})"),
+            ("investigation", "INFO", f"RAG grounded {kb_hits[:2]} for {root_cause}"),
+            ("planner", "WARN" if blocked_step else "INFO", f"Planned {len(steps)} steps for {inc_id}"),
+        ]
+        if not blocked_step:
+            agent_updates.append(("executor", "ROLLBACK" if not validation_passed else "INFO", f"Executed steps on {service} -> {final_status}"))
+            agent_updates.append(("validation", "ROLLBACK" if not validation_passed else "INFO", f"SLO probe on {service}: {'PASS' if validation_passed else 'FAIL -> ROLLED BACK'}"))
+        self._bump_agents(agent_updates)
+
         self.audit.record_event(
             incident_id=inc_id,
             agent="Triage",
             event_type="Evidence",
             risk_tier="Low",
-            details=f"Correlated simulated alerts on {service} ({sev})",
+            details=f"Correlated signals on {service} ({severity})",
             actor="triage-01",
             result="Success",
-            payload={"incident": inc_id, "service": service, "kb_hits": kb_hits},
+            payload={"incident": inc_id, "service": service, "kb_hits": kb_hits, "source": actor},
         )
         if blocked_step:
             self.audit.record_event(
@@ -505,6 +792,19 @@ class MultiAgentOrchestrator:
                 result="Blocked",
                 payload={"incident": inc_id, "policy": settings.policy_version, "tool": blocked_step["tool_name"], "risk_tier": blocked_step["risk_tier"].upper(), "status": "AWAITING_HUMAN_APPROVAL"},
             )
+            self._insert_notification(f"{blocked_step['risk_tier']}-risk action awaiting approval on {service}", inc_id, "warning")
+        elif not validation_passed:
+            self.audit.record_event(
+                incident_id=inc_id,
+                agent="Validation",
+                event_type="Outcome",
+                risk_tier="High",
+                details=f"Health probe failed on {service}; auto-rolled back & paged SRE",
+                actor="validator-01",
+                result="Failed",
+                payload={"incident": inc_id, "service": service, "status": "ROLLED_BACK"},
+            )
+            self._insert_notification(f"Auto-rollback triggered on {service} ({inc_id})", inc_id, "critical")
         else:
             self.audit.record_event(
                 incident_id=inc_id,
@@ -516,17 +816,20 @@ class MultiAgentOrchestrator:
                 result="Success",
                 payload={"incident": inc_id, "service": service, "status": "RESOLVED"},
             )
+            self._insert_notification(f"Autonomously resolved {inc_id} on {service}", inc_id, "primary")
 
         return {
             "incident_id": inc_id,
             "approval_id": approval_id,
             "status": final_status,
             "service": service,
-            "severity": sev,
-            "root_cause": rca.get("root_cause", preset["root_cause"]),
+            "severity": severity,
+            "root_cause": root_cause,
             "confidence_pct": hypotheses[0]["confidence_pct"],
             "kb_hits": kb_hits,
             "steps": steps,
+            "validation_passed": validation_passed,
+            "telemetry": self.monitoring.get_metrics(service),
             "preset": preset,
         }
 
@@ -547,6 +850,14 @@ class MultiAgentOrchestrator:
             now_hms = utc_hms()
 
             if action == "approve":
+                inc_row = conn.execute("SELECT service FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+                step_row = conn.execute(
+                    "SELECT tool_name FROM remediation_steps WHERE incident_id = ? AND step_order = ?",
+                    (inc_id, apr["step_order"]),
+                ).fetchone()
+                service_name = inc_row["service"] if inc_row else "prod-db-02"
+                tool_name = step_row["tool_name"] if step_row else "ssh_purge_and_reload"
+
                 conn.execute(
                     "UPDATE approvals SET status = 'Approved', decided_by = ?, decision_note = ?, decided_at = ? WHERE id = ?",
                     (actor, note or "Operator approved remediation", now_iso, approval_id),
@@ -575,7 +886,7 @@ class MultiAgentOrchestrator:
                 )
                 conn.execute(
                     "INSERT INTO timeline_events (incident_id, agent_name, timestamp_utc, message, tool_call, tool_output, dot_tone) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (inc_id, "Executor", now_hms, f"Operator {actor} approved Step {apr['step_order']}; remediation executed and validated.", f'execute_approved_step(approval="{approval_id}", actor="{actor}")', "→ step executed; post-fix health probes passed", "primary"),
+                    (inc_id, "Executor", now_hms, f"Operator {actor} approved Step {apr['step_order']}; executed {tool_name} and validated.", f'{tool_name}(approval="{approval_id}", service="{service_name}", actor="{actor}")', "→ step executed via AutomationTool; SLO probes passed", "primary"),
                 )
                 outcome_action = "approve"
 
@@ -610,19 +921,27 @@ class MultiAgentOrchestrator:
                 outcome_action = "request_evidence"
 
         if outcome_action == "approve":
+            self.automation.execute_tool(tool_name, service_name)
+            self._mark_incident_notifications_read(inc_id)
+            self._bump_agents([
+                ("executor", "INFO", f"Executed approved tool {tool_name} on {service_name}"),
+                ("validation", "INFO", f"Verified post-approval SLO recovery on {service_name}"),
+            ])
             audit_res = self.audit.record_event(
                 incident_id=inc_id,
                 agent="Executor",
                 event_type="Approval",
                 risk_tier=apr["risk_tier"],
-                details=f"Approved & executed: {apr['title']}",
+                details=f"Approved & executed: {apr['title']}" + (f" ({note})" if note else ""),
                 actor=actor,
                 result="Success",
-                payload={"approval_id": approval_id, "incident": inc_id, "decision": "APPROVED", "actor": actor},
+                payload={"approval_id": approval_id, "incident": inc_id, "decision": "APPROVED", "actor": actor, "note": note},
             )
             return {"approval_id": approval_id, "incident_id": inc_id, "status": "Approved", "incident_status": "Resolved", "audit": audit_res}
 
         if outcome_action == "reject":
+            self._mark_incident_notifications_read(inc_id)
+            self._insert_notification(f"Operator rejected gated action on {inc_id}; escalated", inc_id, "critical")
             audit_res = self.audit.record_event(
                 incident_id=inc_id,
                 agent="Orchestrator",
@@ -693,6 +1012,11 @@ class MultiAgentOrchestrator:
                 "INSERT INTO timeline_events (incident_id, agent_name, timestamp_utc, message, tool_call, tool_output, dot_tone) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (incident_id, "Executor", utc_hms(), f"Rollback executed by {actor}; pre-change snapshot restored.", f'execute_rollback(incident="{incident_id}")', "→ baseline state verified", "critical"),
             )
+        svc_name = row["service"]
+        self.automation.rollback_service(svc_name)
+        self._mark_incident_notifications_read(incident_id)
+        self._insert_notification(f"Manual rollback executed on {svc_name} ({incident_id})", incident_id, "critical")
+        self._bump_agents([("executor", "ROLLBACK", f"Rolled back changes on {svc_name} ({incident_id})")])
         audit_res = self.audit.record_event(
             incident_id=incident_id,
             agent="Executor",

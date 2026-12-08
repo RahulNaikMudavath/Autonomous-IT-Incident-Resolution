@@ -21,7 +21,7 @@ import { useAegis } from '../context/AegisContext';
 import { SIMULATOR_SCENARIOS } from '../data/simulatorScenarios';
 import { Severity, SimulatorScenario } from '../types/aegis';
 
-type SimStatus = 'Awaiting Approval' | 'Running' | 'Resolved' | 'Escalated';
+type SimStatus = 'Awaiting Approval' | 'Running' | 'Resolved' | 'Escalated' | 'Rolled Back';
 
 interface SimLogEntry {
   time: string;
@@ -47,7 +47,7 @@ function nowClock(): string {
 
 export const SimulatorPage: React.FC = () => {
   const {
-    injectSimulatedIncident,
+    refreshAll,
     approveIncidentGate,
     rejectIncidentGate,
     navigate,
@@ -58,6 +58,7 @@ export const SimulatorPage: React.FC = () => {
   const [severity, setSeverity] = useState<Severity>('High');
   const [targetService, setTargetService] = useState<string>('prod-db-02');
   const [requireApproval, setRequireApproval] = useState<boolean>(true);
+  const [simulateValidationFailure, setSimulateValidationFailure] = useState<boolean>(false);
 
   // Live run state
   const [runId, setRunId] = useState<string>('SIM-2042');
@@ -110,22 +111,22 @@ export const SimulatorPage: React.FC = () => {
     },
   ]);
 
-  const timerRef = useRef<number | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
 
   const selectedScenario = useMemo(
     () => SIMULATOR_SCENARIOS.find((s) => s.id === selectedScenarioId) || SIMULATOR_SCENARIOS[0],
     [selectedScenarioId]
   );
 
-  const clearTimer = () => {
-    if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
+  const clearStream = () => {
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
     }
   };
 
   useEffect(() => {
-    return () => clearTimer();
+    return () => clearStream();
   }, []);
 
   const handleSelectScenario = (sc: SimulatorScenario) => {
@@ -134,143 +135,112 @@ export const SimulatorPage: React.FC = () => {
     setSeverity(sc.defaultSeverity);
   };
 
-  const startSimulationSequence = (
+  const startSimulationSequence = async (
     scenario: SimulatorScenario,
     svc: string,
     sev: Severity,
     reqApproval: boolean,
-    replay = false
+    failValidation = false
   ) => {
-    clearTimer();
+    clearStream();
     setPaused(false);
     setActiveRunConfig({ scenario, service: svc, severity: sev, requireApproval: reqApproval });
-
-    const created = replay
-      ? null
-      : injectSimulatedIncident({
-          scenario,
-          severity: sev,
-          service: svc,
-          requireApproval: reqApproval,
-          autoApproved: !reqApproval,
-        });
-
-    const activeId = created ? created.id : runId;
-    if (created) {
-      setRunId(created.id);
-      setLinkedIncidentId(created.id);
-    }
-
     setSimStatus('Running');
     setCompletedSteps(0);
     setLogs([
       {
         time: nowClock(),
         agent: 'Orchestrator',
-        text: `initialized incident ${activeId} (${sev}) on ${svc}`,
+        text: `dispatching ${scenario.name} simulation (${sev}) on ${svc}…`,
         tone: 'primary',
       },
     ]);
 
-    let step = 0;
-    timerRef.current = window.setInterval(() => {
-      setPaused((isPaused) => {
-        if (isPaused) return isPaused;
-        step += 1;
-        const ts = nowClock();
-
-        if (step === 1) {
-          setCompletedSteps(1);
-          setLogs((prev) => [
-            ...prev,
-            {
-              time: ts,
-              agent: 'Triage & Correlation',
-              text: `grouped correlated ${scenario.name.toLowerCase()} alerts on ${svc}`,
-              tone: 'primary',
-            },
-          ]);
-        } else if (step === 2) {
-          setCompletedSteps(2);
-          setLogs((prev) => [
-            ...prev,
-            {
-              time: ts,
-              agent: 'Investigation & RCA',
-              text: `matched root cause ${scenario.rootCause} (${scenario.confidence}% confidence)`,
-              tone: 'primary',
-            },
-          ]);
-        } else if (step === 3) {
-          setCompletedSteps(3);
-          if (reqApproval) {
-            setSimStatus('Awaiting Approval');
-            setLogs((prev) => [
-              ...prev,
-              {
-                time: ts,
-                agent: 'Remediation Planner',
-                text: `paused at approval gate: ${scenario.approvalActionLabel}`,
-                tone: 'warning',
-              },
-            ]);
-            clearTimer();
-          } else {
-            setLogs((prev) => [
-              ...prev,
-              {
-                time: ts,
-                agent: 'Remediation Planner',
-                text: `policy allowed autonomous execution: ${scenario.approvalActionLabel}`,
-                tone: 'primary',
-              },
-            ]);
-          }
-        } else if (step === 4 && !reqApproval) {
-          setCompletedSteps(5);
-          setLogs((prev) => [
-            ...prev,
-            {
-              time: ts,
-              agent: 'Executor',
-              text: `applied remediation on ${svc}; initiating SLO health probes`,
-              tone: 'primary',
-            },
-          ]);
-        } else if (step >= 5 && !reqApproval) {
-          setCompletedSteps(6);
-          setSimStatus('Resolved');
-          setLogs((prev) => [
-            ...prev,
-            {
-              time: ts,
-              agent: 'Validation & Reporting',
-              text: `verified ${scenario.metricTitle} recovered (${scenario.peakLabel} → ${scenario.postFixLabel})`,
-              tone: 'primary',
-            },
-          ]);
-          clearTimer();
-        }
-
-        return isPaused;
+    try {
+      const res = await fetch('/api/simulator/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scenario_key: scenario.id,
+          target_service: svc,
+          severity: sev,
+          require_human_approval: reqApproval,
+          simulate_validation_failure: failValidation,
+        }),
       });
-    }, 650);
+      if (!res.ok) throw new Error('Simulation run failed');
+      const simState = await res.json();
+      const simId = simState.sim_id as string;
+      setRunId(simId);
+      setLinkedIncidentId(simId);
 
-    if (created) {
-      pushToast(
-        `Injected ${created.id}`,
-        `${scenario.name} simulation running on ${svc}.`,
-        reqApproval ? 'warning' : 'primary'
-      );
+      const es = new EventSource(`/api/simulator/stream/${encodeURIComponent(simId)}`);
+      eventSourceRef.current = es;
+
+      es.onmessage = (evt) => {
+        try {
+          const payload = JSON.parse(evt.data);
+          const stageIdx = Number(payload.stage_idx ?? 0);
+          setCompletedSteps(payload.awaiting_approval ? 3 : Math.min(6, stageIdx + 1));
+          setLogs((prev) => [
+            ...prev,
+            {
+              time: nowClock(),
+              agent: payload.agent || 'Agent',
+              text: payload.message || '',
+              tone: payload.tone || 'primary',
+            },
+          ]);
+
+          if (payload.awaiting_approval) {
+            setSimStatus('Awaiting Approval');
+          } else if (payload.rolled_back) {
+            setSimStatus('Rolled Back');
+          }
+
+          if (payload.done) {
+            es.close();
+            eventSourceRef.current = null;
+            if (payload.rolled_back) {
+              setSimStatus('Rolled Back');
+              pushToast(`${simId} Auto-Rolled Back`, `Validation failed on ${svc}; pre-change snapshot restored.`, 'critical');
+            } else if (payload.awaiting_approval) {
+              setSimStatus('Awaiting Approval');
+              pushToast(`Injected ${simId}`, `${scenario.name} paused at approval gate.`, 'warning');
+            } else {
+              setSimStatus('Resolved');
+              pushToast(`Resolved ${simId}`, `${scenario.name} completed autonomously on ${svc}.`, 'primary');
+            }
+            void refreshAll();
+          }
+        } catch {
+          // Ignore malformed SSE frame
+        }
+      };
+
+      es.onerror = () => {
+        es.close();
+        eventSourceRef.current = null;
+        void refreshAll();
+      };
+    } catch {
+      setSimStatus('Escalated');
+      pushToast('Simulation error', 'Could not start live backend simulation.', 'critical');
     }
   };
 
   const handleInject = () => {
-    startSimulationSequence(selectedScenario, targetService, severity, requireApproval, false);
+    void startSimulationSequence(
+      selectedScenario,
+      targetService,
+      severity,
+      requireApproval,
+      simulateValidationFailure
+    );
   };
 
   const handleBannerApprove = () => {
-    clearTimer();
+    clearStream();
     const ts = nowClock();
     if (linkedIncidentId && linkedIncidentId !== 'INC-2041' && linkedIncidentId.startsWith('INC-')) {
       approveIncidentGate(linkedIncidentId);
@@ -299,7 +269,7 @@ export const SimulatorPage: React.FC = () => {
   };
 
   const handleBannerReject = () => {
-    clearTimer();
+    clearStream();
     const ts = nowClock();
     if (linkedIncidentId && linkedIncidentId.startsWith('INC-')) {
       rejectIncidentGate(linkedIncidentId);
@@ -319,7 +289,7 @@ export const SimulatorPage: React.FC = () => {
   };
 
   const handleReset = () => {
-    clearTimer();
+    clearStream();
     setPaused(false);
     setRunId('SIM-2042');
     setLinkedIncidentId('INC-2041');
@@ -366,12 +336,12 @@ export const SimulatorPage: React.FC = () => {
   };
 
   const handleReplay = () => {
-    startSimulationSequence(
+    void startSimulationSequence(
       activeRunConfig.scenario,
       activeRunConfig.service,
       activeRunConfig.severity,
       activeRunConfig.requireApproval,
-      true
+      simulateValidationFailure
     );
   };
 
@@ -542,6 +512,35 @@ export const SimulatorPage: React.FC = () => {
               </button>
             </div>
 
+            <div className="flex items-center justify-between gap-gutter-md p-3 rounded bg-background border border-border">
+              <label
+                htmlFor="val-fail-toggle"
+                className="font-body text-body-sm text-on-surface cursor-pointer"
+              >
+                Simulate validation failure (auto-rollback)
+              </label>
+              <button
+                id="val-fail-toggle"
+                type="button"
+                role="switch"
+                aria-checked={simulateValidationFailure}
+                onClick={() => setSimulateValidationFailure((v) => !v)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-critical ${
+                  simulateValidationFailure
+                    ? 'border-critical/40 bg-critical'
+                    : 'border-border bg-surface-elevated'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 rounded-full transition-transform duration-100 ${
+                    simulateValidationFailure
+                      ? 'translate-x-5 bg-on-critical'
+                      : 'translate-x-0 bg-on-surface-muted'
+                  }`}
+                />
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handleInject}
@@ -574,10 +573,10 @@ export const SimulatorPage: React.FC = () => {
                   <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
                   <span className="font-label text-label-md">Resolved</span>
                 </span>
-              ) : simStatus === 'Escalated' ? (
+              ) : simStatus === 'Escalated' || simStatus === 'Rolled Back' ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-critical-container border border-critical/30 text-on-critical-container">
                   <span className="w-2 h-2 rounded-full bg-critical" aria-hidden="true" />
-                  <span className="font-label text-label-md">Escalated</span>
+                  <span className="font-label text-label-md">{simStatus}</span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container border border-warning/30 text-on-warning-container">

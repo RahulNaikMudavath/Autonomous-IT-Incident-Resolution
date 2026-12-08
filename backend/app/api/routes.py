@@ -34,7 +34,29 @@ class SimulatorRunRequest(BaseModel):
     target_service: str = "prod-db-02"
     severity: str = "High"
     require_human_approval: bool = True
+    simulate_validation_failure: bool = False
     incident_id: str | None = None
+
+
+class IncidentIngestRequest(BaseModel):
+    title: str
+    service: str
+    severity: str = "High"
+    raw_alerts: list[str] = []
+    raw_logs: list[str] = []
+    require_human_approval: bool = True
+    simulate_validation_failure: bool = False
+    actor: str = settings.default_operator_name
+
+
+class KBDocumentCreateRequest(BaseModel):
+    doc_id: str | None = None
+    category: str = "Runbook"
+    title: str
+    summary: str
+    owner: str = "sre-core"
+    tags: list[str] = []
+    steps: list[dict[str, Any]] = []
 
 
 class IncidentActionRequest(BaseModel):
@@ -610,6 +632,35 @@ def list_incidents(
     }
 
 
+@router.get("/telemetry")
+def list_service_telemetry() -> dict[str, Any]:
+    with db_session() as conn:
+        rows = conn.execute("SELECT * FROM service_telemetry ORDER BY service ASC").fetchall()
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["active_alerts"] = json.loads(d.pop("active_alerts_json") or "[]")
+        d["recent_logs"] = json.loads(d.pop("recent_logs_json") or "[]")
+        d["snapshot"] = json.loads(d.pop("snapshot_json") or "null")
+        items.append(d)
+    return {"items": items}
+
+
+@router.post("/incidents/ingest")
+def ingest_incident(body: IncidentIngestRequest) -> dict[str, Any]:
+    result = orchestrator.ingest_custom_incident(
+        title=body.title,
+        service=body.service,
+        severity=body.severity,
+        raw_alerts=body.raw_alerts,
+        raw_logs=body.raw_logs,
+        require_human_approval=body.require_human_approval,
+        simulate_validation_failure=body.simulate_validation_failure,
+        actor=body.actor,
+    )
+    return {"ok": True, "incident": result}
+
+
 @router.get("/incidents/{incident_id}")
 def get_incident_detail(incident_id: str) -> dict[str, Any]:
     with db_session() as conn:
@@ -780,6 +831,20 @@ def search_kb(q: str = "", category: str = "All") -> dict[str, Any]:
     return rag_service.search(query=q, category=category)
 
 
+@router.post("/kb")
+def create_kb_doc(body: KBDocumentCreateRequest) -> dict[str, Any]:
+    doc = rag_service.create_document(
+        doc_id=body.doc_id,
+        category=body.category,
+        title=body.title,
+        summary=body.summary,
+        owner=body.owner,
+        tags=body.tags,
+        steps=body.steps,
+    )
+    return {"ok": True, "document": doc}
+
+
 @router.get("/kb/{doc_id}")
 def get_kb_doc(doc_id: str) -> dict[str, Any]:
     doc = rag_service.get_document(doc_id)
@@ -795,6 +860,7 @@ def start_simulation(body: SimulatorRunRequest) -> dict[str, Any]:
         target_service=body.target_service,
         severity=body.severity,
         require_human_approval=body.require_human_approval,
+        simulate_validation_failure=body.simulate_validation_failure,
         prefix="INC",
         incident_id_override=body.incident_id,
     )
@@ -808,6 +874,7 @@ def start_simulation(body: SimulatorRunRequest) -> dict[str, Any]:
         "service": result["service"],
         "severity": result["severity"],
         "status": result["status"],
+        "validation_passed": result.get("validation_passed", True),
         "root_cause": result["root_cause"],
         "confidence_pct": result["confidence_pct"],
         "kb_hits": result["kb_hits"],
@@ -817,6 +884,7 @@ def start_simulation(body: SimulatorRunRequest) -> dict[str, Any]:
         "post_label": preset["post_label"],
         "spike_points": preset["spike_points"],
         "recovery_points": preset["recovery_points"],
+        "telemetry": result.get("telemetry"),
     }
     with db_session() as conn:
         conn.execute(
@@ -846,19 +914,24 @@ async def stream_simulation(sim_id: str) -> StreamingResponse:
         raise HTTPException(status_code=404, detail="Simulation run not found")
     state = json.loads(row["state_json"])
     awaiting = state["status"] == "Awaiting Approval"
+    rolled_back = state["status"] == "Rolled Back"
 
     async def event_generator():
         steps = [
             (0, "Orchestrator", f"initialized incident {sim_id} on {state['service']}", "primary"),
-            (1, "Triage & Correlation", "grouped 14 correlated alerts into 1 incident", "primary"),
+            (1, "Triage & Correlation", f"correlated alerts and telemetry on {state['service']}", "primary"),
             (2, "Investigation & RCA", f"retrieved KB docs {', '.join(state['kb_hits'])}", "primary"),
             (2, "Investigation & RCA", f"matched root cause {state['root_cause']} ({state['confidence_pct']}% confidence)", "warning"),
         ]
         if awaiting:
             steps.append((3, "Remediation Planner", "paused at approval gate for high-risk action", "warning"))
+        elif rolled_back:
+            steps.append((3, "Remediation Planner", "approved low/medium-risk plan under policy", "primary"))
+            steps.append((4, "Executor", "executed remediation steps against live telemetry", "primary"))
+            steps.append((5, "Validation & Reporting", "SLO health probe FAILED; initiated automatic rollback & SRE page", "critical"))
         else:
-            steps.append((3, "Remediation Planner", "approved low-risk plan under policy", "primary"))
-            steps.append((4, "Executor", "applied remediation steps cleanly", "primary"))
+            steps.append((3, "Remediation Planner", "approved plan under policy", "primary"))
+            steps.append((4, "Executor", "applied remediation steps via AutomationTool", "primary"))
             steps.append((5, "Validation & Reporting", "verified SLO recovery to baseline", "primary"))
 
         for stage_idx, agent_name, msg, tone in steps:
@@ -868,6 +941,7 @@ async def stream_simulation(sim_id: str) -> StreamingResponse:
                 "message": msg,
                 "tone": tone,
                 "awaiting_approval": awaiting and stage_idx == 3,
+                "rolled_back": rolled_back and stage_idx == 5,
                 "done": (not awaiting and stage_idx == 5) or (awaiting and stage_idx == 3),
                 "state": state,
             })

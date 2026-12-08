@@ -46,8 +46,12 @@ def init_db() -> None:
         has_notif = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='notifications'"
         ).fetchone()
-        if (cols and "date_bucket" not in cols) or (cols and not has_notif):
+        has_telemetry = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='service_telemetry'"
+        ).fetchone()
+        if (cols and "date_bucket" not in cols) or (cols and not has_notif) or (cols and not has_telemetry):
             for tbl in (
+                "service_telemetry",
                 "notifications",
                 "timeline_events",
                 "hypotheses",

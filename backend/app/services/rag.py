@@ -29,17 +29,31 @@ class KnowledgeBaseRAG:
     def __init__(self, gemini: GeminiService | None = None) -> None:
         self.gemini = gemini or GeminiService()
 
+    def _normalize_category(self, category: str | None) -> str | None:
+        if not category or category == "All":
+            return None
+        mapping = {
+            "Runbooks": "Runbook",
+            "Runbook": "Runbook",
+            "Historical Tickets": "Historical Ticket",
+            "Historical Ticket": "Historical Ticket",
+            "System Docs": "System Doc",
+            "System Doc": "System Doc",
+        }
+        return mapping.get(category, category)
+
     def search(
         self,
         query: str = "",
         category: str | None = None,
         top_k: int = 8,
     ) -> dict[str, Any]:
+        norm_cat = self._normalize_category(category)
         with db_session() as conn:
-            if category and category != "All":
+            if norm_cat:
                 rows = conn.execute(
                     "SELECT * FROM kb_documents WHERE category = ? ORDER BY used_in_count DESC",
-                    (category,),
+                    (norm_cat,),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -130,19 +144,58 @@ class KnowledgeBaseRAG:
                 for d in docs[:top_k]
             ]
 
+        top_rel = f"{results[0]['match_pct']}%" if results else "0%"
+        avg_match = round(sum(r["match_pct"] for r in results) / max(len(results), 1), 1) if results else 0.0
         return {
             "query": query,
             "category": category or "All",
             "total": len(results),
             "results": results,
             "metrics": {
-                "engine": "RAG v3 (Gemini + Hybrid BM25)" if self.gemini.is_live else "RAG v3 (Hybrid BM25)",
-                "top_k_relevance": "94.8%",
-                "grounded_rate": "98.2%",
-                "indexed_docs": 1420 + max(0, len(docs) - 9),
-                "synced_label": "Synced 3m ago",
+                "engine": "Gemini + Hybrid BM25" if self.gemini.is_live else "Hybrid BM25",
+                "top_k_relevance": top_rel,
+                "grounded_rate": f"{avg_match}%",
+                "indexed_docs": len(docs),
+                "synced_label": "Live SQLite index",
             },
         }
+
+    def create_document(
+        self,
+        *,
+        category: str,
+        title: str,
+        summary: str,
+        owner: str = "sre-core",
+        tags: list[str] | None = None,
+        steps: list[dict[str, Any]] | None = None,
+        doc_id: str | None = None,
+    ) -> dict[str, Any]:
+        norm_cat = self._normalize_category(category) or "Runbook"
+        if norm_cat not in ("Runbook", "Historical Ticket", "System Doc"):
+            norm_cat = "Runbook"
+        prefix = "RB" if norm_cat == "Runbook" else ("INC" if norm_cat == "Historical Ticket" else "SYS")
+        with db_session() as conn:
+            if doc_id and doc_id.strip():
+                new_id = doc_id.strip()
+            else:
+                cnt = conn.execute("SELECT COUNT(*) FROM kb_documents").fetchone()[0]
+                new_id = f"{prefix}-{200 + int(cnt) + 1}"
+            tags_list = tags or [w for w in _tokenize(title)[:5]]
+            steps_list = steps or [
+                {"order": 1, "title": "1. Verify preconditions & read telemetry", "risk": "Low", "commands": "curl -s localhost:8000/api/telemetry | jq ."},
+                {"order": 2, "title": "2. Apply documented remediation", "risk": "Medium", "commands": f"# Follow {new_id}: {title}"},
+            ]
+            emb = self.gemini.embed_text(f"{title}\n{summary}") if self.gemini.is_live else None
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO kb_documents (
+                    doc_id, category, title, summary, owner, used_in_count, updated_at, tags_json, steps_json, embedding_json
+                ) VALUES (?, ?, ?, ?, ?, 1, 'just now', ?, ?, ?)
+                """,
+                (new_id, norm_cat, title, summary, owner, json.dumps(tags_list), json.dumps(steps_list), json.dumps(emb) if emb else None),
+            )
+        return self.get_document(new_id) or {"doc_id": new_id, "category": norm_cat, "title": title, "summary": summary}
 
     def get_document(self, doc_id: str) -> dict[str, Any] | None:
         with db_session() as conn:

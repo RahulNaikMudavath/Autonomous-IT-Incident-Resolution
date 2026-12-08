@@ -12,6 +12,8 @@ import {
   RotateCcw,
   Search,
   Table2,
+  Terminal,
+  X,
 } from 'lucide-react';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
@@ -63,9 +65,18 @@ function getSortDirectionLabel(field: SortField, dir: SortDirection): string {
 }
 
 export const IncidentsPage: React.FC = () => {
-  const { incidents, navigate, escalateIncident, approveIncidentGate } = useAegis();
+  const { incidents, navigate, escalateIncident, approveIncidentGate, ingestIncident } = useAegis();
 
   const [viewMode, setViewMode] = useState<'table' | 'board'>('table');
+  const [ingestOpen, setIngestOpen] = useState(false);
+  const [ingestTitle, setIngestTitle] = useState('');
+  const [ingestService, setIngestService] = useState('prod-db-02');
+  const [ingestSeverity, setIngestSeverity] = useState<Severity>('High');
+  const [ingestAlerts, setIngestAlerts] = useState('');
+  const [ingestLogs, setIngestLogs] = useState('');
+  const [ingestRequireApproval, setIngestRequireApproval] = useState(true);
+  const [ingestFailVal, setIngestFailVal] = useState(false);
+  const [ingesting, setIngesting] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedSeverities, setSelectedSeverities] = useState<Severity[]>([]);
@@ -316,14 +327,25 @@ export const IncidentsPage: React.FC = () => {
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => navigate('simulator')}
-          className="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-primary hover:bg-primary-hover text-on-primary transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          <span className="font-label text-label-lg">Simulate Incident</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-gutter-sm">
+          <button
+            type="button"
+            onClick={() => setIngestOpen(true)}
+            className="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-transparent border border-border hover:bg-surface-elevated text-on-surface transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0"
+          >
+            <Terminal className="w-4 h-4 text-primary" aria-hidden="true" />
+            <span className="font-label text-label-lg">Ingest Alert</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('simulator')}
+            className="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-primary hover:bg-primary-hover text-on-primary transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            <span className="font-label text-label-lg">Simulate Incident</span>
+          </button>
+        </div>
       </section>
 
       {/* FILTER & SORT TOOLBAR */}
@@ -1061,6 +1083,161 @@ export const IncidentsPage: React.FC = () => {
             );
           })}
         </section>
+      )}
+      {/* Live Alert / Ticket Ingestion Modal */}
+      {ingestOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ingest-alert-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!ingestTitle.trim()) return;
+              setIngesting(true);
+              const res = await ingestIncident({
+                title: ingestTitle.trim(),
+                service: ingestService.trim() || 'prod-db-02',
+                severity: ingestSeverity,
+                rawAlerts: ingestAlerts.split('\n').map((s) => s.trim()).filter(Boolean),
+                rawLogs: ingestLogs.split('\n').map((s) => s.trim()).filter(Boolean),
+                requireHumanApproval: ingestRequireApproval,
+                simulateValidationFailure: ingestFailVal,
+              });
+              setIngesting(false);
+              if (res) {
+                setIngestTitle('');
+                setIngestAlerts('');
+                setIngestLogs('');
+                setIngestOpen(false);
+                navigate('incident-detail', res.incidentId);
+              }
+            }}
+            className="w-full max-w-xl rounded-md bg-surface border border-border shadow-2xl overflow-hidden flex flex-col"
+          >
+            <header className="px-gutter-lg py-gutter-md border-b border-border flex items-center justify-between gap-4">
+              <div>
+                <h2 id="ingest-alert-title" className="font-headline text-headline-md text-on-surface">
+                  Ingest Live Alert / Incident Ticket
+                </h2>
+                <p className="font-body text-body-sm text-on-surface-muted">
+                  Dispatch Orchestrator, Triage, RCA (Gemini + RAG), PolicyEngine, Executor &amp; Validation.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIngestOpen(false)}
+                aria-label="Close modal"
+                className="p-1.5 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </header>
+
+            <div className="p-gutter-lg flex flex-col gap-gutter-md max-h-[75vh] overflow-y-auto">
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-label-md text-on-surface-muted">Incident / Alert Title</label>
+                <input
+                  type="text"
+                  required
+                  value={ingestTitle}
+                  onChange={(e) => setIngestTitle(e.target.value)}
+                  placeholder="e.g. High CPU spike and 502 errors on web-03 worker pool"
+                  className="px-3 py-2 rounded bg-background border border-border font-body text-body-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-md text-on-surface-muted">Target Service</label>
+                  <input
+                    type="text"
+                    required
+                    value={ingestService}
+                    onChange={(e) => setIngestService(e.target.value)}
+                    placeholder="web-03"
+                    className="px-3 py-2 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-md text-on-surface-muted">Severity</label>
+                  <select
+                    value={ingestSeverity}
+                    onChange={(e) => setIngestSeverity(e.target.value as Severity)}
+                    className="px-3 py-2 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary"
+                  >
+                    <option value="Critical">Critical</option>
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-label-md text-on-surface-muted">Correlated Monitoring Alerts (one per line)</label>
+                <textarea
+                  rows={2}
+                  value={ingestAlerts}
+                  onChange={(e) => setIngestAlerts(e.target.value)}
+                  placeholder="cpu_utilization > 95% for 5m&#10;http_502_rate > 4.2%"
+                  className="px-3 py-2 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-label-md text-on-surface-muted">Log Stream Sample (one per line)</label>
+                <textarea
+                  rows={2}
+                  value={ingestLogs}
+                  onChange={(e) => setIngestLogs(e.target.value)}
+                  placeholder="ERROR upstream worker timeout after 5000ms"
+                  className="px-3 py-2 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div className="flex flex-col gap-2 p-3 rounded bg-background border border-border">
+                <label className="flex items-center gap-2 font-body text-body-sm text-on-surface cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ingestRequireApproval}
+                    onChange={(e) => setIngestRequireApproval(e.target.checked)}
+                    className="rounded border-border text-primary focus:ring-primary"
+                  />
+                  Require human approval for high-risk remediation tools
+                </label>
+                <label className="flex items-center gap-2 font-body text-body-sm text-on-surface cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ingestFailVal}
+                    onChange={(e) => setIngestFailVal(e.target.checked)}
+                    className="rounded border-border text-critical focus:ring-critical"
+                  />
+                  Simulate post-action validation failure (test auto-rollback)
+                </label>
+              </div>
+            </div>
+
+            <footer className="px-gutter-lg py-gutter-md border-t border-border flex items-center justify-end gap-gutter-sm">
+              <button
+                type="button"
+                onClick={() => setIngestOpen(false)}
+                className="px-gutter-md py-2 rounded border border-border font-label text-label-md text-on-surface hover:bg-surface-elevated"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={ingesting}
+                className="px-gutter-md py-2 rounded bg-primary hover:bg-primary-hover text-on-primary font-label text-label-md font-medium disabled:opacity-60"
+              >
+                {ingesting ? 'Running Agents…' : 'Dispatch Multi-Agent Pipeline'}
+              </button>
+            </footer>
+          </form>
+        </div>
       )}
     </ConsoleShell>
   );

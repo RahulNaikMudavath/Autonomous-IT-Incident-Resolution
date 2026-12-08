@@ -18,6 +18,7 @@ export const ApprovalQueuePage: React.FC = () => {
   const { approvals, pendingApprovalsCount, approveApproval, rejectApproval, navigate } =
     useAegis();
   const [filter, setFilter] = useState<RiskFilter>('all');
+  const [notes, setNotes] = useState<Record<string, string>>({});
 
   const filteredApprovals = useMemo(() => {
     if (filter === 'all') return approvals;
@@ -168,11 +169,22 @@ export const ApprovalQueuePage: React.FC = () => {
                     </div>
                   </div>
 
-                  <footer className="flex flex-wrap items-center justify-between gap-gutter-md pt-gutter-sm border-t border-border">
+                  <div className="flex flex-col gap-2 pt-gutter-sm border-t border-border">
+                    <input
+                      type="text"
+                      value={notes[item.id] ?? ''}
+                      onChange={(e) => setNotes((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                      placeholder="Optional operator rationale recorded to SHA-256 audit log…"
+                      aria-label={`Operator rationale for ${item.incidentId}`}
+                      className="w-full px-3 py-1.5 rounded bg-background border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    />
+                  </div>
+
+                  <footer className="flex flex-wrap items-center justify-between gap-gutter-md">
                     <div className="flex flex-wrap items-center gap-gutter-sm">
                       <button
                         type="button"
-                        onClick={() => approveApproval(item.id)}
+                        onClick={() => approveApproval(item.id, notes[item.id] || '')}
                         className="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-primary hover:bg-primary-hover text-on-primary transition-colors duration-100 whitespace-nowrap"
                       >
                         <ShieldCheck className="w-4 h-4" aria-hidden="true" />
@@ -180,7 +192,7 @@ export const ApprovalQueuePage: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => rejectApproval(item.id)}
+                        onClick={() => rejectApproval(item.id, notes[item.id] || '')}
                         className="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-transparent border border-critical hover:bg-critical-container text-critical transition-colors duration-100 whitespace-nowrap"
                       >
                         <span className="font-label text-label-lg font-medium">Reject</span>

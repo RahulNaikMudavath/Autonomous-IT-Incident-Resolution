@@ -291,7 +291,7 @@ export const AgentsPage: React.FC = () => {
         </section>
 
         {/* Right-Side Activity Drawer */}
-        {drawerOpen && (
+        {drawerOpen && selectedAgent && (
           <aside
             aria-label="Agent Activity Drawer"
             className="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-md sticky top-24"
