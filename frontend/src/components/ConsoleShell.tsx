@@ -54,7 +54,7 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
   const [profileOpen, setProfileOpen] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [geminiModelInput, setGeminiModelInput] = useState('gemini-2.5-flash');
+  const [geminiModelInput, setGeminiModelInput] = useState('gemini-3.5-flash-lite');
   const [savingGemini, setSavingGemini] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
@@ -270,7 +270,7 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
                 {agents.filter((a) => a.status !== 'Idle').length} / {agents.length || 6} Agents Active
               </span>
               <span className="font-mono text-mono-sm text-on-surface-muted truncate">
-                {geminiLive ? 'gemini-2.5 • us-east-prod' : 'us-east-prod • offline-rag'}
+                {geminiLive ? 'gemini-3.5 • us-east-prod' : 'us-east-prod • offline-rag'}
               </span>
             </div>
           </button>
@@ -653,7 +653,7 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
                     type="text"
                     value={geminiModelInput}
                     onChange={(e) => setGeminiModelInput(e.target.value)}
-                    placeholder="gemini-2.5-flash"
+                    placeholder="gemini-3.5-flash-lite"
                     className="flex-1 px-3 py-2 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary"
                   />
                   <button
