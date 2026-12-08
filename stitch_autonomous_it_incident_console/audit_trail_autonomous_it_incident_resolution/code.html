@@ -1,0 +1,537 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Audit Trail | Autonomous IT Incident Resolution</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'background': '#0F1115',
+        'on-background': '#E8EAED',
+        'surface': '#171A21',
+        'on-surface': '#E8EAED',
+        'on-surface-muted': '#9AA3AF',
+        'surface-elevated': '#1D212A',
+        'border': '#262B35',
+        'outline': '#262B35',
+        'primary': '#2DD4A7',
+        'primary-hover': '#22B88D',
+        'on-primary': '#06130F',
+        'primary-container': '#002117',
+        'on-primary-container': '#2DD4A7',
+        'warning': '#F59E0B',
+        'on-warning': '#06130F',
+        'warning-container': '#2A1700',
+        'on-warning-container': '#F59E0B',
+        'critical': '#F43F5E',
+        'on-critical': '#0F1115',
+        'critical-container': '#40000D',
+        'on-critical-container': '#F43F5E',
+        'error': '#F43F5E',
+        'on-error': '#0F1115',
+        'success': '#2DD4A7',
+        'on-success': '#06130F',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+        'sidebar-width': '240px',
+        'topbar-height': '64px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '20px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => lucide.createIcons());</script>
+</head>
+<body class="bg-background text-on-background font-body antialiased selection:bg-primary-container selection:text-primary">
+
+  <div class="min-h-[1024px] flex bg-background text-on-background" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Left Sidebar (240px on desktop, collapsible drawer on mobile) -->
+    <aside id="sidebar" class="hidden lg:flex lg:flex-col w-sidebar-width shrink-0 min-h-[1024px] bg-surface border-r border-border" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="h-topbar-height px-gutter-lg flex items-center gap-gutter-sm border-b border-border">
+        <div class="w-8 h-8 rounded bg-primary-container border border-primary/30 flex items-center justify-center text-primary shrink-0">
+          <i data-lucide="shield-alert" class="w-4 h-4" aria-hidden="true"></i>
+        </div>
+        <div class="flex flex-col min-w-0">
+          <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface leading-tight">AegisOps</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-muted leading-tight">Incident Console</span>
+        </div>
+      </div>
+
+      <nav aria-label="Primary Navigation" class="flex-1 px-gutter-md py-gutter-lg flex flex-col gap-gutter-xs">
+        <a href="../dashboard/Dashboard.html" class="flex items-center gap-gutter-sm px-3 py-2 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated transition-colors duration-state-change">
+          <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Dashboard</span>
+        </a>
+        <a href="../incidents/Incidents.html" class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated transition-colors duration-state-change">
+          <span class="flex items-center gap-gutter-sm">
+            <i data-lucide="flame" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Incidents</span>
+          </span>
+          <span data-component-id="badge-numeric-neutral" data-component-type="badge" data-component-variant="numeric" role="status" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-surface border border-border text-on-surface">
+            <span data-design-text-token="label-md" class="font-mono text-label-md tabular-nums">12</span>
+          </span>
+        </a>
+        <a href="../approval-queue/ApprovalQueue.html" class="flex items-center justify-between gap-gutter-sm px-3 py-2 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated transition-colors duration-state-change">
+          <span class="flex items-center gap-gutter-sm">
+            <i data-lucide="check-square" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Approvals</span>
+          </span>
+          <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-warning-container border border-warning/30 text-on-warning-container">
+            <span data-design-text-token="label-md" class="font-mono text-label-md tabular-nums">3</span>
+          </span>
+        </a>
+        <a href="../audit-trail/AuditTrail.html" aria-current="page" class="flex items-center gap-gutter-sm px-3 py-2 rounded bg-primary-container border border-primary/30 text-primary">
+          <i data-lucide="scroll-text" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Audit Trail</span>
+        </a>
+        <a href="../knowledge-base/KnowledgeBase.html" class="flex items-center gap-gutter-sm px-3 py-2 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated transition-colors duration-state-change">
+          <i data-lucide="book-open" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Knowledge Base</span>
+        </a>
+        <a href="../agents/Agents.html" class="flex items-center gap-gutter-sm px-3 py-2 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated transition-colors duration-state-change">
+          <i data-lucide="cpu" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Agents</span>
+        </a>
+        <a href="../incident-simulator/IncidentSimulator.html" class="flex items-center gap-gutter-sm px-3 py-2 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated transition-colors duration-state-change">
+          <i data-lucide="flask-conical" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Simulator</span>
+        </a>
+        <a href="../evaluation/Evaluation.html" class="flex items-center gap-gutter-sm px-3 py-2 rounded text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated transition-colors duration-state-change">
+          <i data-lucide="bar-chart-3" class="w-4 h-4 shrink-0" aria-hidden="true"></i>
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">Evaluation</span>
+        </a>
+      </nav>
+
+      <div class="p-gutter-md border-t border-border">
+        <div class="p-3 rounded bg-background border border-border flex items-center gap-gutter-sm">
+          <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="6 agents online" class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
+          <div class="flex flex-col">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">6 / 6 Agents Active</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted">cluster: us-east-prod</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Shell -->
+    <div class="flex-1 flex flex-col min-w-0">
+
+      <!-- Top Bar (64px) -->
+      <header class="h-topbar-height px-gutter-lg bg-surface border-b border-border flex items-center justify-between gap-gutter-md sticky top-0 z-30">
+        <div class="flex items-center gap-gutter-md flex-1 min-w-0">
+          <button type="button" id="mobile-menu-btn" aria-label="Open navigation" class="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated">
+            <i data-lucide="menu" class="w-4 h-4" aria-hidden="true"></i>
+          </button>
+          <div class="relative flex-1 max-w-md">
+            <i data-lucide="search" class="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true"></i>
+            <input type="search" placeholder="Search incidents, runbooks, or agent logs..." aria-label="Global search" class="w-full pl-9 pr-14 py-1.5 rounded bg-background border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+            <span data-design-text-token="mono-sm" class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-sm bg-surface-elevated border border-border font-mono text-mono-sm text-on-surface-muted absolute right-2 top-1/2 -translate-y-1/2">⌘K</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-gutter-md shrink-0">
+          <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container border border-warning/30 text-on-warning-container">
+            <span class="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true"></span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Simulated Environment</span>
+          </span>
+
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notifications" class="relative inline-flex items-center justify-center w-9 h-9 rounded border border-border bg-transparent hover:bg-surface-elevated text-on-surface-muted hover:text-on-surface transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface">
+            <i data-lucide="bell" class="w-4 h-4" aria-hidden="true"></i>
+            <span class="w-2 h-2 rounded-full bg-critical absolute top-1.5 right-1.5" aria-hidden="true"></span>
+          </button>
+
+          <button type="button" aria-label="Operator profile: Alex Kim" class="inline-flex items-center gap-gutter-sm pl-1 pr-2 py-1 rounded-full border border-border bg-background hover:bg-surface-elevated transition-colors duration-state-change">
+            <span class="w-7 h-7 rounded-full bg-primary-container border border-primary/30 text-primary flex items-center justify-center font-label text-label-md">AK</span>
+            <span data-design-text-token="label-md" class="hidden md:inline font-label text-label-md text-on-surface">Alex Kim</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Page Content -->
+      <main class="flex-1 p-gutter-lg max-w-[1440px] w-full mx-auto flex flex-col gap-gutter-lg">
+
+        <!-- Top Header & Filter Controls -->
+        <section aria-label="Audit Trail Controls" class="flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Audit Trail</h1>
+
+            <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-transparent border border-border hover:bg-surface-elevated text-on-surface transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <i data-lucide="download" class="w-4 h-4 text-on-surface-muted" aria-hidden="true"></i>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">Export CSV</span>
+            </button>
+          </div>
+
+          <div class="bg-surface border border-border rounded-md p-gutter-md flex flex-wrap items-center gap-gutter-sm">
+            <div class="relative flex-1 min-w-[220px]">
+              <i data-lucide="search" class="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true"></i>
+              <input type="search" placeholder="Search events, incident IDs, or actors..." aria-label="Search audit events" class="w-full pl-9 pr-3 py-1.5 rounded bg-background border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+            </div>
+
+            <select aria-label="Filter by Agent" class="px-3 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+              <option value="all">Agent: All</option>
+              <option value="orchestrator">Orchestrator</option>
+              <option value="triage">Triage</option>
+              <option value="investigation">Investigation</option>
+              <option value="planner">Planner</option>
+              <option value="executor">Executor</option>
+              <option value="validation">Validation</option>
+            </select>
+
+            <select aria-label="Filter by Event Type" class="px-3 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+              <option value="all">Event Type: All</option>
+              <option value="evidence">Evidence</option>
+              <option value="decision">Decision</option>
+              <option value="tool-call">Tool Call</option>
+              <option value="approval">Approval</option>
+              <option value="outcome">Outcome</option>
+            </select>
+
+            <select aria-label="Filter by Risk" class="px-3 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+              <option value="all">Risk: All</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+
+            <select aria-label="Date range" class="px-3 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+              <option value="24h">Last 24 hours</option>
+              <option value="7d">Last 7 days</option>
+              <option value="30d">Last 30 days</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- Main Area: Audit Data Table + Right-Side Integrity Card -->
+        <div class="grid grid-cols-1 xl:grid-cols-[1fr_260px] gap-gutter-lg items-start">
+
+          <!-- Audit Table Card -->
+          <section aria-label="Audit Events Table" class="bg-surface border border-border rounded-md overflow-hidden min-w-0">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead class="sticky top-0 z-10 bg-surface border-b border-border">
+                  <tr>
+                    <th scope="col" class="w-8 pl-gutter-md py-3"></th>
+                    <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap">
+                      <span data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider">Timestamp</span>
+                    </th>
+                    <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap">
+                      <span data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider">Incident</span>
+                    </th>
+                    <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap">
+                      <span data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider">Agent</span>
+                    </th>
+                    <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap">
+                      <span data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider">Event Type</span>
+                    </th>
+                    <th scope="col" class="px-3 py-3 text-on-surface-muted">
+                      <span data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider">Details</span>
+                    </th>
+                    <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap">
+                      <span data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider">Actor</span>
+                    </th>
+                    <th scope="col" class="px-gutter-md py-3 text-on-surface-muted text-right whitespace-nowrap">
+                      <span data-design-text-token="label-md" class="font-label text-label-md uppercase tracking-wider">Result</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-border">
+
+                  <!-- Row 1 (Expanded by default) -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-1">
+                    <td class="pl-gutter-md py-3">
+                      <i data-lucide="chevron-down" class="row-chevron w-4 h-4 text-primary" aria-hidden="true"></i>
+                    </td>
+                    <td class="px-3 py-3 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">01:04:18 UTC</span>
+                    </td>
+                    <td class="px-3 py-3 whitespace-nowrap">
+                      <a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2041</a>
+                    </td>
+                    <td class="px-3 py-3 whitespace-nowrap">
+                      <span class="font-body text-body-sm text-on-surface">Planner</span>
+                    </td>
+                    <td class="px-3 py-3 whitespace-nowrap">
+                      <span class="px-2 py-0.5 rounded-full bg-warning-container border border-warning/30 text-on-warning-container font-label text-label-sm">Approval</span>
+                    </td>
+                    <td class="px-3 py-3">
+                      <span class="font-body text-body-sm text-on-surface">Requested operator sign-off for Step 3 archive purge</span>
+                    </td>
+                    <td class="px-3 py-3 whitespace-nowrap">
+                      <span class="font-mono text-mono-sm text-on-surface-muted">planner-01</span>
+                    </td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right">
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-container border border-warning/30 text-on-warning-container font-label text-label-sm">Blocked</span>
+                    </td>
+                  </tr>
+                  <tr id="payload-1" class="bg-background">
+                    <td colspan="8" class="px-gutter-lg py-3 border-t border-border">
+                      <pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{
+  &#34;event_id&#34;: &#34;evt_98412&#34;,
+  &#34;incident&#34;: &#34;INC-2041&#34;,
+  &#34;policy&#34;: &#34;v2.4-strict&#34;,
+  &#34;risk_tier&#34;: &#34;HIGH&#34;,
+  &#34;tool&#34;: &#34;ssh_purge_and_reload&#34;,
+  &#34;target&#34;: &#34;prod-db-02&#34;,
+  &#34;status&#34;: &#34;AWAITING_HUMAN_APPROVAL&#34;
+}</pre>
+                    </td>
+                  </tr>
+
+                  <!-- Row 2 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-2">
+                    <td class="pl-gutter-md py-3">
+                      <i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i>
+                    </td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">01:02:44 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2040</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Investigation</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-surface-elevated border border-border text-on-surface font-label text-label-sm">Evidence</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Collected 14 CrashLoopBackOff pod logs from payments-api</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">investigator-02</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Success</span></td>
+                  </tr>
+                  <tr id="payload-2" class="hidden bg-background">
+                    <td colspan="8" class="px-gutter-lg py-3 border-t border-border">
+                      <pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98411&#34;,&#34;incident&#34;:&#34;INC-2040&#34;,&#34;tool&#34;:&#34;query_logs&#34;,&#34;matched_lines&#34;:14}</pre>
+                    </td>
+                  </tr>
+
+                  <!-- Row 3 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-3">
+                    <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">00:58:12 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2039</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Executor</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Tool Call</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Scaled web-frontend replica count from 4 to 6 on web-03</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">executor-01</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Success</span></td>
+                  </tr>
+                  <tr id="payload-3" class="hidden bg-background"><td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98410&#34;,&#34;incident&#34;:&#34;INC-2039&#34;,&#34;tool&#34;:&#34;k8s_scale&#34;,&#34;replicas&#34;:6}</pre></td></tr>
+
+                  <!-- Row 4 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-4">
+                    <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">00:54:05 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2039</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Validation</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Outcome</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Verified CPU utilization stabilized at 41% for 5m</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">validator-01</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Success</span></td>
+                  </tr>
+                  <tr id="payload-4" class="hidden bg-background"><td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98409&#34;,&#34;incident&#34;:&#34;INC-2039&#34;,&#34;cpu_pct&#34;:41.2}</pre></td></tr>
+
+                  <!-- Row 5 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-5">
+                    <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">00:49:31 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2038</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Planner</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-surface-elevated border border-border text-on-surface font-label text-label-sm">Decision</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Selected TLS leaf rotation plan (Medium Risk)</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">planner-02</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Success</span></td>
+                  </tr>
+                  <tr id="payload-5" class="hidden bg-background"><td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98408&#34;,&#34;incident&#34;:&#34;INC-2038&#34;,&#34;risk&#34;:&#34;MEDIUM&#34;}</pre></td></tr>
+
+                  <!-- Row 6 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-6">
+                    <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">00:41:19 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2036</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Executor</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Tool Call</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Applied upstream timeout patch to edge-proxy</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">Alex Kim</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-critical-container border border-critical/30 text-on-critical-container font-label text-label-sm">Failed</span></td>
+                  </tr>
+                  <tr id="payload-6" class="hidden bg-background"><td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98407&#34;,&#34;incident&#34;:&#34;INC-2036&#34;,&#34;error&#34;:&#34;502_spike_persisted&#34;}</pre></td></tr>
+
+                  <!-- Row 7 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-7">
+                    <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">00:38:02 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2036</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Executor</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Outcome</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Rolled back edge-proxy to release v4.11.2</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">executor-01</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Success</span></td>
+                  </tr>
+                  <tr id="payload-7" class="hidden bg-background"><td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98406&#34;,&#34;incident&#34;:&#34;INC-2036&#34;,&#34;rolled_back_to&#34;:&#34;v4.11.2&#34;}</pre></td></tr>
+
+                  <!-- Row 8 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-8">
+                    <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">00:29:50 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2035</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Orchestrator</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-surface-elevated border border-border text-on-surface font-label text-label-sm">Decision</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Escalated billing-events lag to on-call SRE</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">orchestrator</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Success</span></td>
+                  </tr>
+                  <tr id="payload-8" class="hidden bg-background"><td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98405&#34;,&#34;incident&#34;:&#34;INC-2035&#34;,&#34;escalated_to&#34;:&#34;sre-primary&#34;}</pre></td></tr>
+
+                  <!-- Row 9 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-9">
+                    <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">00:21:14 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2037</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Triage</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-surface-elevated border border-border text-on-surface font-label text-label-sm">Evidence</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Correlated 6 Redis replication lag alerts on cache-02</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">triage-01</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Success</span></td>
+                  </tr>
+                  <tr id="payload-9" class="hidden bg-background"><td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98404&#34;,&#34;incident&#34;:&#34;INC-2037&#34;,&#34;alerts_grouped&#34;:6}</pre></td></tr>
+
+                  <!-- Row 10 -->
+                  <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-10">
+                    <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="row-chevron w-4 h-4 text-on-surface-muted" aria-hidden="true"></i></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">00:12:08 UTC</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><a href="../incident-detail/IncidentDetail.html" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">INC-2034</a></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">Executor</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Tool Call</span></td>
+                    <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">Flushed CoreDNS cache pods on auth-worker</span></td>
+                    <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">executor-02</span></td>
+                    <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-sm">Success</span></td>
+                  </tr>
+                  <tr id="payload-10" class="hidden bg-background"><td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{&#34;event_id&#34;:&#34;evt_98403&#34;,&#34;incident&#34;:&#34;INC-2034&#34;,&#34;tool&#34;:&#34;coredns_flush&#34;}</pre></td></tr>
+
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Pagination Footer -->
+            <footer class="px-gutter-lg py-3 border-t border-border flex flex-wrap items-center justify-between gap-gutter-md">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted tabular-nums">Showing 1–10 of 1,284 events</span>
+              <nav aria-label="Pagination" class="flex items-center gap-1">
+                <button type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-label text-label-md">Previous</button>
+                <button type="button" aria-current="page" class="px-2.5 py-1 rounded bg-primary-container border border-primary/30 text-primary font-mono text-mono-sm">1</button>
+                <button type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-mono text-mono-sm">2</button>
+                <button type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-mono text-mono-sm">3</button>
+                <span class="px-1.5 text-on-surface-muted font-mono text-mono-sm">…</span>
+                <button type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-mono text-mono-sm">129</button>
+                <button type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-label text-label-md">Next</button>
+              </nav>
+            </footer>
+          </section>
+
+          <!-- Right Side: Integrity Card -->
+          <aside aria-labelledby="integrity-heading" class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-md sticky top-24">
+            <header class="flex items-center gap-gutter-sm">
+              <div class="p-2 rounded bg-primary-container border border-primary/30 text-primary shrink-0">
+                <i data-lucide="lock" class="w-4 h-4" aria-hidden="true"></i>
+              </div>
+              <h2 id="integrity-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Integrity</h2>
+            </header>
+
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface">
+              Immutable log, 1,284 events
+            </p>
+
+            <div class="p-3 rounded bg-background border border-border flex flex-col gap-2">
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Hash Chain</span>
+                <span class="inline-flex items-center gap-1 font-label text-label-md text-primary">
+                  <i data-lucide="check-circle-2" class="w-3.5 h-3.5" aria-hidden="true"></i>
+                  Verified
+                </span>
+              </div>
+              <div class="flex items-center justify-between">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">Head SHA-256</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface">9f4c…e81a</span>
+              </div>
+            </div>
+          </aside>
+
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    // Expandable audit rows
+    document.querySelectorAll('.audit-row').forEach((row) => {
+      row.addEventListener('click', () => {
+        const payloadId = row.getAttribute('data-payload-id');
+        const payloadRow = document.getElementById(payloadId);
+        if (!payloadRow) return;
+        payloadRow.classList.toggle('hidden');
+      });
+    });
+
+    // Mobile sidebar toggle
+    const menuBtn = document.getElementById('mobile-menu-btn');
+    const sidebar = document.getElementById('sidebar');
+    if (menuBtn && sidebar) {
+      menuBtn.addEventListener('click', () => {
+        sidebar.classList.toggle('hidden');
+        sidebar.classList.toggle('fixed');
+        sidebar.classList.toggle('inset-y-0');
+        sidebar.classList.toggle('left-0');
+        sidebar.classList.toggle('z-40');
+      });
+    }
+  </script>
+
+
+</body></html>

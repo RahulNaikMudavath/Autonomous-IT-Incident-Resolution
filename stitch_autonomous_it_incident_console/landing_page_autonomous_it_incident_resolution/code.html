@@ -1,0 +1,462 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Autonomous IT Incident Resolution | AegisOps</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'background': '#0F1115',
+        'on-background': '#E8EAED',
+        'surface': '#171A21',
+        'on-surface': '#E8EAED',
+        'on-surface-muted': '#9AA3AF',
+        'surface-elevated': '#1D212A',
+        'border': '#262B35',
+        'outline': '#262B35',
+        'primary': '#2DD4A7',
+        'primary-hover': '#22B88D',
+        'on-primary': '#06130F',
+        'primary-container': '#002117',
+        'on-primary-container': '#2DD4A7',
+        'warning': '#F59E0B',
+        'on-warning': '#06130F',
+        'warning-container': '#2A1700',
+        'on-warning-container': '#F59E0B',
+        'critical': '#F43F5E',
+        'on-critical': '#0F1115',
+        'critical-container': '#40000D',
+        'on-critical-container': '#F43F5E',
+        'error': '#F43F5E',
+        'on-error': '#0F1115',
+        'success': '#2DD4A7',
+        'on-success': '#06130F',
+      },
+      borderRadius: {
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '24px',
+        'sidebar-width': '240px',
+        'topbar-height': '64px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['28px', { lineHeight: '36px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '22px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '20px', fontWeight: '400' }],
+        'mono-sm': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => lucide.createIcons());</script>
+</head>
+<body class="bg-background text-on-background font-body antialiased selection:bg-primary-container selection:text-primary">
+
+  <div class="min-h-[1024px] flex flex-col bg-background text-on-background" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Site Navigation -->
+    <header class="h-topbar-height border-b border-border bg-surface sticky top-0 z-30">
+      <div class="max-w-6xl mx-auto h-full px-gutter-lg flex items-center justify-between gap-gutter-md">
+        <a href="#top" class="flex items-center gap-gutter-sm">
+          <div class="w-8 h-8 rounded bg-primary-container border border-primary/30 flex items-center justify-center text-primary shrink-0">
+            <i data-lucide="shield-alert" class="w-4 h-4" aria-hidden="true"></i>
+          </div>
+          <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">AegisOps</span>
+        </a>
+
+        <nav aria-label="Landing Navigation" class="hidden md:flex items-center gap-gutter-lg">
+          <a href="#how-it-works" class="font-label text-label-lg text-on-surface-muted hover:text-on-surface transition-colors">How It Works</a>
+          <a href="#agents" class="font-label text-label-lg text-on-surface-muted hover:text-on-surface transition-colors">Agents</a>
+          <a href="#safety" class="font-label text-label-lg text-on-surface-muted hover:text-on-surface transition-colors">Safety</a>
+        </nav>
+
+        <a href="../dashboard/Dashboard.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-primary hover:bg-primary-hover text-on-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg">View Live Demo</span>
+        </a>
+      </div>
+    </header>
+
+    <main id="top" class="flex-1">
+
+      <!-- HERO SECTION -->
+      <section aria-label="Hero" class="max-w-6xl mx-auto px-gutter-lg py-16 grid grid-cols-1 lg:grid-cols-12 gap-gutter-xl items-center">
+        <div class="lg:col-span-6 flex flex-col gap-gutter-lg">
+          <div class="inline-flex items-center gap-2 self-start px-3 py-1 rounded-full bg-primary-container border border-primary/30 text-primary">
+            <span class="w-2 h-2 rounded-full bg-primary animate-pulse" aria-hidden="true"></span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Multi-Agent Operations Console</span>
+          </div>
+
+          <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface text-balance">
+            Resolve incidents autonomously. Approve what matters.
+          </h1>
+
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted text-pretty">
+            Six coordinated AI agents investigate alerts, draft verified remediation plans, and enforce immutable auditability with human sign-off on high-impact actions.
+          </p>
+
+          <div class="flex flex-wrap items-center gap-gutter-md">
+            <a href="../dashboard/Dashboard.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-primary hover:bg-primary-hover text-on-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <i data-lucide="play" class="w-4 h-4" aria-hidden="true"></i>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">View Live Demo</span>
+            </a>
+
+            <a href="#how-it-works" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-transparent border border-border hover:bg-surface-elevated text-on-surface transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg">How It Works</span>
+            </a>
+          </div>
+        </div>
+
+        <!-- Right: Product Mockup of Incident Detail Screen with soft emerald glow -->
+        <div class="lg:col-span-6">
+          <div class="bg-surface border border-primary/40 rounded-md overflow-hidden flex flex-col" style="box-shadow: 0 0 64px -16px rgba(45, 212, 167, 0.25);" aria-label="Incident Detail Console Preview">
+            <!-- Mock Window Chrome -->
+            <div class="px-gutter-md py-2.5 bg-background border-b border-border flex items-center justify-between">
+              <div class="flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-critical/70" aria-hidden="true"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-warning/70" aria-hidden="true"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-primary/70" aria-hidden="true"></span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-on-surface-muted">console.aegisops.internal / INC-2041</span>
+              <span class="px-2 py-0.5 rounded-full bg-warning-container border border-warning/30 text-on-warning-container font-label text-label-sm">Awaiting Approval</span>
+            </div>
+
+            <!-- Mock Incident Detail Content -->
+            <div class="p-gutter-lg flex flex-col gap-gutter-md">
+              <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <span class="font-mono text-mono-sm text-primary bg-primary-container px-2 py-0.5 rounded-sm border border-primary/30">INC-2041</span>
+                  <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-critical-container border border-critical/30 text-on-critical-container font-label text-label-sm">
+                    <span class="w-1.5 h-1.5 rounded-full bg-critical" aria-hidden="true"></span> High
+                  </span>
+                </div>
+                <span class="font-mono text-mono-sm text-on-surface-muted">prod-db-02</span>
+              </div>
+
+              <p data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">
+                Disk usage at 94% on prod-db-02
+              </p>
+
+              <!-- Mini Pipeline Strip -->
+              <div class="grid grid-cols-5 gap-1.5">
+                <span class="px-2 py-1 rounded bg-primary-container border border-primary/30 text-primary font-label text-label-sm text-center">Triage</span>
+                <span class="px-2 py-1 rounded bg-primary-container border border-primary/30 text-primary font-label text-label-sm text-center">Investigate</span>
+                <span class="px-2 py-1 rounded bg-warning-container border border-warning/40 text-warning font-label text-label-sm text-center">Planner</span>
+                <span class="px-2 py-1 rounded bg-background border border-border text-on-surface-muted font-label text-label-sm text-center">Executor</span>
+                <span class="px-2 py-1 rounded bg-background border border-border text-on-surface-muted font-label text-label-sm text-center">Validate</span>
+              </div>
+
+              <!-- Mini Hypothesis + Log -->
+              <div class="p-3 rounded bg-background border border-border flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <span class="font-body text-body-sm text-on-surface">Root Cause: Log rotation failure</span>
+                  <span class="font-mono text-mono-sm text-primary tabular-nums">87%</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-surface border border-border overflow-hidden">
+                  <div class="h-full bg-primary rounded-full" style="width: 87%;"></div>
+                </div>
+                <pre class="font-mono text-mono-sm text-critical pt-1 overflow-x-auto">ERROR logrotate: permission denied on /var/log/postgresql</pre>
+              </div>
+
+              <!-- Mini Approval Footer -->
+              <div class="p-3 rounded bg-background border border-warning/40 flex flex-wrap items-center justify-between gap-gutter-sm">
+                <span class="font-body text-body-sm text-on-surface">Step 3: Purge 165 GB stale archives</span>
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="px-3 py-1 rounded bg-primary text-on-primary font-label text-label-md">Approve</span>
+                  <span class="px-3 py-1 rounded border border-critical text-critical font-label text-label-md">Reject</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 1: How It Works (5-step horizontal flow) -->
+      <section id="how-it-works" aria-labelledby="how-heading" class="border-t border-border bg-surface/40">
+        <div class="max-w-6xl mx-auto px-gutter-lg py-16 flex flex-col gap-gutter-lg">
+          <div>
+            <h2 id="how-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">How it works</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted mt-1">
+              From noisy alert storm to verified recovery in five deterministic stages.
+            </p>
+          </div>
+
+          <ol class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-gutter-md items-stretch">
+            <li class="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <span class="p-2 rounded bg-primary-container border border-primary/30 text-primary">
+                  <i data-lucide="radar" class="w-4 h-4" aria-hidden="true"></i>
+                </span>
+                <span class="font-mono text-mono-sm text-on-surface-muted">01</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Detect</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                Ingests alerts and groups correlated signals into a single incident.
+              </p>
+            </li>
+
+            <li class="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <span class="p-2 rounded bg-primary-container border border-primary/30 text-primary">
+                  <i data-lucide="search" class="w-4 h-4" aria-hidden="true"></i>
+                </span>
+                <span class="font-mono text-mono-sm text-on-surface-muted">02</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Investigate</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                Queries logs, metrics, and runbooks to rank root-cause hypotheses.
+              </p>
+            </li>
+
+            <li class="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <span class="p-2 rounded bg-warning-container border border-warning/30 text-warning">
+                  <i data-lucide="clipboard-list" class="w-4 h-4" aria-hidden="true"></i>
+                </span>
+                <span class="font-mono text-mono-sm text-on-surface-muted">03</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Plan</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                Builds ordered remediation steps with risk tiers and rollback specs.
+              </p>
+            </li>
+
+            <li class="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <span class="p-2 rounded bg-critical-container border border-critical/30 text-critical">
+                  <i data-lucide="terminal" class="w-4 h-4" aria-hidden="true"></i>
+                </span>
+                <span class="font-mono text-mono-sm text-on-surface-muted">04</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Execute</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                Runs low-risk steps under policy; pauses high-risk actions for humans.
+              </p>
+            </li>
+
+            <li class="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <span class="p-2 rounded bg-primary-container border border-primary/30 text-primary">
+                  <i data-lucide="check-circle-2" class="w-4 h-4" aria-hidden="true"></i>
+                </span>
+                <span class="font-mono text-mono-sm text-on-surface-muted">05</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Validate</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                Confirms SLO recovery and writes an immutable post-incident summary.
+              </p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- SECTION 2: Six Specialized Agents (6-card grid) -->
+      <section id="agents" aria-labelledby="agents-heading" class="border-t border-border">
+        <div class="max-w-6xl mx-auto px-gutter-lg py-16 flex flex-col gap-gutter-lg">
+          <div>
+            <h2 id="agents-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Six specialized agents</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted mt-1">
+              Each agent operates with scoped permissions and explicit tool boundaries.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter-md items-stretch">
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <i data-lucide="cpu" class="w-5 h-5 text-primary" aria-hidden="true"></i>
+                <span class="font-label text-label-sm text-warning">Planning only</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Orchestrator</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">Coordinates incident state transitions, SLA timers, and agent handoffs.</p>
+            </article>
+
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <i data-lucide="git-merge" class="w-5 h-5 text-primary" aria-hidden="true"></i>
+                <span class="font-label text-label-sm text-primary">Read-only</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Triage &amp; Correlation</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">Deduplicates noisy alert storms and assigns initial blast-radius severity.</p>
+            </article>
+
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <i data-lucide="search" class="w-5 h-5 text-primary" aria-hidden="true"></i>
+                <span class="font-label text-label-sm text-primary">Read-only</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Investigation &amp; RCA</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">Correlates logs, traces, and runbooks into ranked root-cause hypotheses.</p>
+            </article>
+
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <i data-lucide="clipboard-list" class="w-5 h-5 text-warning" aria-hidden="true"></i>
+                <span class="font-label text-label-sm text-warning">Planning only</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Remediation Planner</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">Drafts step-by-step fix plans with risk classification and rollback hooks.</p>
+            </article>
+
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <i data-lucide="terminal" class="w-5 h-5 text-critical" aria-hidden="true"></i>
+                <span class="font-label text-label-sm text-critical">Policy-gated</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Executor</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">Applies approved commands and triggers automatic rollbacks on regression.</p>
+            </article>
+
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <i data-lucide="check-circle-2" class="w-5 h-5 text-primary" aria-hidden="true"></i>
+                <span class="font-label text-label-sm text-primary">Read-only</span>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Validation &amp; Reporting</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">Verifies post-fix health probes and compiles audit-ready summaries.</p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: Safety by Design (3 cards) -->
+      <section id="safety" aria-labelledby="safety-heading" class="border-t border-border bg-surface/40">
+        <div class="max-w-6xl mx-auto px-gutter-lg py-16 flex flex-col gap-gutter-lg">
+          <div>
+            <h2 id="safety-heading" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Safety by design</h2>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted mt-1">
+              Guardrails are enforced at the execution layer, never left to prompt instructions.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="p-2 rounded bg-primary-container border border-primary/30 text-primary self-start">
+                <i data-lucide="layers" class="w-4 h-4" aria-hidden="true"></i>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Risk-tiered actions</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                Every tool call is classified as Low, Medium, or High risk before execution, separating read-only diagnostics from state-changing commands.
+              </p>
+            </article>
+
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="p-2 rounded bg-warning-container border border-warning/30 text-warning self-start">
+                <i data-lucide="user-check" class="w-4 h-4" aria-hidden="true"></i>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Human approval</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                High-impact actions such as service restarts, data purges, and production rollbacks pause automatically until an operator signs off.
+              </p>
+            </article>
+
+            <article class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-sm">
+              <div class="p-2 rounded bg-critical-container border border-critical/30 text-critical self-start">
+                <i data-lucide="rotate-ccw" class="w-4 h-4" aria-hidden="true"></i>
+              </div>
+              <h3 data-design-text-token="title-md" class="font-headline text-title-md text-on-surface">Rollback and audit trail</h3>
+              <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-muted">
+                Every decision, tool call, and human approval is recorded in an immutable hash-chained log paired with pre-computed rollback steps.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: Stats Band -->
+      <section aria-label="Operational Impact" class="border-t border-border">
+        <div class="max-w-6xl mx-auto px-gutter-lg py-12 grid grid-cols-1 md:grid-cols-3 gap-gutter-lg text-center">
+          <div class="p-gutter-lg rounded-md bg-surface border border-border">
+            <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-primary tabular-nums">70%</p>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted mt-1">Less manual triage</p>
+          </div>
+          <div class="p-gutter-lg rounded-md bg-surface border border-border">
+            <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface tabular-nums">&lt; 5 min</p>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted mt-1">Median resolution time</p>
+          </div>
+          <div class="p-gutter-lg rounded-md bg-surface border border-border">
+            <p data-design-text-token="headline-lg" class="font-headline text-headline-lg text-primary tabular-nums">0</p>
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted mt-1">Unsafe actions executed</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 5: Final Call-to-Action Band -->
+      <section id="demo" aria-label="Call to Action" class="border-t border-border bg-surface">
+        <div class="max-w-4xl mx-auto px-gutter-lg py-16 text-center flex flex-col items-center gap-gutter-md">
+          <h2 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">
+            See autonomous incident resolution in action
+          </h2>
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-muted max-w-xl">
+            Explore the simulated production environment with live incident triage, human approval gates, and full auditability.
+          </p>
+          <a href="../dashboard/Dashboard.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary hover:bg-primary-hover text-on-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary mt-2">
+            <i data-lucide="terminal" class="w-4 h-4" aria-hidden="true"></i>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">View Live Demo</span>
+          </a>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- SECTION 6: Footer -->
+    <footer class="border-t border-border bg-background">
+      <div class="max-w-6xl mx-auto px-gutter-lg py-8 flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-sm">
+          <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Autonomous IT Incident Resolution (AegisOps)</span>
+        </div>
+        <p data-design-text-token="label-md" class="font-label text-label-md text-on-surface-muted">
+          Built by Platform SRE &amp; Multi-Agent Systems Team • Simulated Environment
+        </p>
+      </div>
+    </footer>
+
+  </div>
+
+
+</body></html>
