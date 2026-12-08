@@ -187,3 +187,82 @@ def test_phase1_bootstrap_notifications_dashboard_and_evaluation(client: TestCli
     ev_data = ev_run.json()
     assert ev_data["safety_matrix"]["total_actions"] == stats["riskBreakdown"]["total"]
     assert len(ev_data["scenarios"]) >= 8
+
+
+def test_phase2_telemetry_ingest_autorollback_and_kb_create(client: TestClient):
+    tel = client.get("/api/telemetry")
+    assert tel.status_code == 200
+    assert any(item["service"] == "prod-db-02" for item in tel.json()["items"])
+
+    # 1. Custom alert ingestion -> autonomous low-risk resolution & real telemetry update
+    ingest_ok = client.post(
+        "/api/incidents/ingest",
+        json={
+            "title": "High CPU spike on web-03 ingress",
+            "service": "web-03",
+            "severity": "Medium",
+            "raw_alerts": ["cpu_utilization > 96%"],
+            "raw_logs": ["WARN worker threads pegged at 96%"],
+            "require_human_approval": True,
+            "simulate_validation_failure": False,
+        },
+    )
+    assert ingest_ok.status_code == 200
+    inc_ok = ingest_ok.json()["incident"]
+    assert inc_ok["status"] == "Resolved"
+    assert inc_ok["validation_passed"] is True
+    assert inc_ok["telemetry"]["cpu_pct"] < 85.0
+
+    # 2. Validation failure triggers automatic rollback & SRE escalation audit
+    ingest_fail = client.post(
+        "/api/incidents/ingest",
+        json={
+            "title": "CPU thrashing on api-gateway-canary",
+            "service": "api-gateway-canary",
+            "severity": "High",
+            "raw_alerts": ["cpu_utilization > 96%", "p99 latency spike"],
+            "raw_logs": ["ERROR threadpool queue saturated"],
+            "require_human_approval": False,
+            "simulate_validation_failure": True,
+        },
+    )
+    assert ingest_fail.status_code == 200
+    inc_fail = ingest_fail.json()["incident"]
+    assert inc_fail["status"] == "Rolled Back"
+    assert inc_fail["validation_passed"] is False
+
+    # 3. Live KB creation & normalized category retrieval
+    created_kb = client.post(
+        "/api/kb",
+        json={
+            "category": "Runbook",
+            "title": "RB-299: Envoy Upstream Pool Reset",
+            "summary": "Drain overloaded Envoy upstream endpoints when 503s exceed 5%",
+            "owner": "platform-edge",
+        },
+    )
+    assert created_kb.status_code == 200
+    doc_id = created_kb.json()["document"]["doc_id"]
+    search_res = client.get("/api/kb", params={"q": "Envoy Upstream", "category": "Runbooks"})
+    assert search_res.status_code == 200
+    assert any(r["doc_id"] == doc_id for r in search_res.json()["results"])
+
+    # 4. Simulator validation failure SSE stream reports rolled_back
+    sim_fail = client.post(
+        "/api/simulator/run",
+        json={
+            "scenario_key": "cpu-spike",
+            "target_service": "web-03",
+            "severity": "Medium",
+            "require_human_approval": False,
+            "simulate_validation_failure": True,
+        },
+    ).json()
+    assert sim_fail["status"] == "Rolled Back"
+    sse = client.get(f"/api/simulator/stream/{sim_fail['sim_id']}")
+    assert sse.status_code == 200
+    assert '"rolled_back": true' in sse.text
+
+    # Audit hash chain remains cryptographically valid across all mutations
+    verify = client.get("/api/audit/verify").json()
+    assert verify["verified"] is True

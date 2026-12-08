@@ -155,3 +155,17 @@ CREATE TABLE IF NOT EXISTS notifications (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS service_telemetry (
+    service TEXT PRIMARY KEY,
+    cpu_pct REAL NOT NULL DEFAULT 32.0,
+    disk_pct REAL NOT NULL DEFAULT 58.0,
+    error_rate_pct REAL NOT NULL DEFAULT 0.1,
+    latency_ms INTEGER NOT NULL DEFAULT 18,
+    tls_valid INTEGER NOT NULL DEFAULT 1,
+    replica_count INTEGER NOT NULL DEFAULT 4,
+    active_alerts_json TEXT NOT NULL DEFAULT '[]',
+    recent_logs_json TEXT NOT NULL DEFAULT '[]',
+    snapshot_json TEXT,
+    updated_at TEXT NOT NULL
+);
+

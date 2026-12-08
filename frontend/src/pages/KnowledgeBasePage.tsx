@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Search } from 'lucide-react';
+import { Check, Copy, Plus, Search, X } from 'lucide-react';
 import { RiskBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
 import { useAegis } from '../context/AegisContext';
@@ -43,13 +43,20 @@ function highlightSnippet(text: string, query: string): React.ReactNode {
 }
 
 export const KnowledgeBasePage: React.FC = () => {
-  const { kbDocs, geminiLive, pushToast } = useAegis();
+  const { kbDocs, geminiLive, addKbDocument, pushToast } = useAegis();
   const [query, setQuery] = useState('logrotate disk prod-db');
   const [activeTab, setActiveTab] = useState<TabFilter>('All');
   const [selectedId, setSelectedId] = useState<string>('RB-104');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [liveResults, setLiveResults] = useState<KnowledgeDoc[] | null>(null);
-  const [ragMode, setRagMode] = useState<string>('RAG BM25');
+  const [ragMode, setRagMode] = useState<string>('Hybrid BM25');
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newCategory, setNewCategory] = useState<'Runbook' | 'Historical Ticket' | 'System Doc'>('Runbook');
+  const [newTitle, setNewTitle] = useState('');
+  const [newSummary, setNewSummary] = useState('');
+  const [newOwner, setNewOwner] = useState('sre-core');
+  const [newCommands, setNewCommands] = useState('');
+  const [savingDoc, setSavingDoc] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,8 +66,9 @@ export const KnowledgeBasePage: React.FC = () => {
         const res = await fetch(`/api/kb?${params.toString()}`, { signal: controller.signal });
         if (!res.ok) return;
         const data = await res.json();
-        if (Array.isArray(data.items)) {
-          const mapped: KnowledgeDoc[] = data.items.map((item: Record<string, any>) => ({
+        const rows = Array.isArray(data.results) ? data.results : Array.isArray(data.items) ? data.items : null;
+        if (rows) {
+          const mapped: KnowledgeDoc[] = rows.map((item: Record<string, any>) => ({
             id: item.doc_id,
             code: item.doc_id,
             category: BACKEND_CAT_MAP[item.category] || 'Runbooks',
@@ -82,7 +90,7 @@ export const KnowledgeBasePage: React.FC = () => {
               : [],
           }));
           setLiveResults(mapped);
-          if (data.mode) setRagMode(data.mode === 'hybrid-gemini' ? 'Gemini RAG' : 'Local RAG');
+          if (data.metrics?.engine) setRagMode(data.metrics.engine);
         }
       } catch {
         // Fallback smoothly to context kbDocs
@@ -92,7 +100,7 @@ export const KnowledgeBasePage: React.FC = () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [activeTab, query]);
+  }, [activeTab, kbDocs, query]);
 
   const filteredDocs = liveResults ?? kbDocs;
 
@@ -139,12 +147,22 @@ export const KnowledgeBasePage: React.FC = () => {
         className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch"
       >
         <div className="lg:col-span-8 bg-surface border border-border rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
-          <div>
-            <h1 className="font-headline text-headline-lg text-on-surface">Knowledge Base</h1>
-            <p className="font-body text-body-sm text-on-surface-muted mt-1">
-              Verified operational runbooks, post-incident tickets, and architecture docs indexed for
-              agent grounding.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-gutter-sm">
+            <div>
+              <h1 className="font-headline text-headline-lg text-on-surface">Knowledge Base</h1>
+              <p className="font-body text-body-sm text-on-surface-muted mt-1">
+                Verified operational runbooks, post-incident tickets, and architecture docs indexed for
+                agent grounding.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAddModalOpen(true)}
+              className="inline-flex items-center gap-gutter-sm px-gutter-md py-2 rounded bg-primary hover:bg-primary-hover text-on-primary transition-colors duration-100 whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span className="font-label text-label-md font-medium">Add Document</span>
+            </button>
           </div>
 
           <div className="relative">
@@ -391,6 +409,132 @@ export const KnowledgeBasePage: React.FC = () => {
           )}
         </section>
       </div>
+      {/* Add KB Document Modal */}
+      {addModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-kb-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newTitle.trim() || !newSummary.trim()) return;
+              setSavingDoc(true);
+              const createdId = await addKbDocument({
+                category: newCategory,
+                title: newTitle.trim(),
+                summary: newSummary.trim(),
+                owner: newOwner.trim() || 'sre-core',
+                commands: newCommands,
+              });
+              setSavingDoc(false);
+              if (createdId) {
+                setSelectedId(createdId);
+                setQuery(newTitle.trim());
+                setNewTitle('');
+                setNewSummary('');
+                setNewCommands('');
+                setAddModalOpen(false);
+              }
+            }}
+            className="w-full max-w-lg rounded-md bg-surface border border-border shadow-2xl overflow-hidden flex flex-col"
+          >
+            <header className="px-gutter-lg py-gutter-md border-b border-border flex items-center justify-between gap-4">
+              <h2 id="add-kb-title" className="font-headline text-headline-md text-on-surface">
+                Index Knowledge Document
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                aria-label="Close modal"
+                className="p-1.5 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </header>
+
+            <div className="p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-md text-on-surface-muted">Category</label>
+                  <select
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value as 'Runbook' | 'Historical Ticket' | 'System Doc')}
+                    className="px-3 py-2 rounded bg-background border border-border font-body text-body-sm text-on-surface focus:outline-none focus:border-primary"
+                  >
+                    <option value="Runbook">Runbook</option>
+                    <option value="Historical Ticket">Historical Ticket</option>
+                    <option value="System Doc">System Doc</option>
+                  </select>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="font-label text-label-md text-on-surface-muted">Owner Team</label>
+                  <input
+                    type="text"
+                    value={newOwner}
+                    onChange={(e) => setNewOwner(e.target.value)}
+                    className="px-3 py-2 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-label-md text-on-surface-muted">Title</label>
+                <input
+                  type="text"
+                  required
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="e.g. RB-210: Envoy Upstream Pool Exhaustion Mitigation"
+                  className="px-3 py-2 rounded bg-background border border-border font-body text-body-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-label-md text-on-surface-muted">Summary / Trigger Symptoms</label>
+                <textarea
+                  required
+                  rows={3}
+                  value={newSummary}
+                  onChange={(e) => setNewSummary(e.target.value)}
+                  placeholder="Describe symptoms, diagnostic queries, and policy guardrails…"
+                  className="px-3 py-2 rounded bg-background border border-border font-body text-body-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label className="font-label text-label-md text-on-surface-muted">Safe Diagnostic / Remediation Command (optional)</label>
+                <input
+                  type="text"
+                  value={newCommands}
+                  onChange={(e) => setNewCommands(e.target.value)}
+                  placeholder="kubectl top pods -n prod && curl -sf http://localhost:9901/clusters"
+                  className="px-3 py-2 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+              </div>
+            </div>
+
+            <footer className="px-gutter-lg py-gutter-md border-t border-border flex items-center justify-end gap-gutter-sm">
+              <button
+                type="button"
+                onClick={() => setAddModalOpen(false)}
+                className="px-gutter-md py-2 rounded border border-border font-label text-label-md text-on-surface hover:bg-surface-elevated"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingDoc}
+                className="px-gutter-md py-2 rounded bg-primary hover:bg-primary-hover text-on-primary font-label text-label-md font-medium disabled:opacity-60"
+              >
+                {savingDoc ? 'Indexing…' : 'Index Document'}
+              </button>
+            </footer>
+          </form>
+        </div>
+      )}
     </ConsoleShell>
   );
 };

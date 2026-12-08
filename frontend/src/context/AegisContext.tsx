@@ -49,10 +49,10 @@ interface AegisContextValue {
   pendingApprovalsCount: number;
   totalAuditCount: number;
   headHash: string;
-  approveApproval: (approvalId: string) => void;
-  rejectApproval: (approvalId: string) => void;
-  approveIncidentGate: (incidentId: string) => void;
-  rejectIncidentGate: (incidentId: string) => void;
+  approveApproval: (approvalId: string, note?: string) => void;
+  rejectApproval: (approvalId: string, note?: string) => void;
+  approveIncidentGate: (incidentId: string, note?: string) => void;
+  rejectIncidentGate: (incidentId: string, note?: string) => void;
   requestMoreEvidence: (incidentId: string) => void;
   escalateIncident: (incidentId: string) => void;
   rollbackIncident: (incidentId: string) => void;
@@ -63,6 +63,23 @@ interface AegisContextValue {
     requireApproval: boolean;
     autoApproved?: boolean;
   }) => Incident;
+  ingestIncident: (params: {
+    title: string;
+    service: string;
+    severity: Severity;
+    rawAlerts: string[];
+    rawLogs: string[];
+    requireHumanApproval: boolean;
+    simulateValidationFailure: boolean;
+  }) => Promise<{ incidentId: string; status: string } | null>;
+  addKbDocument: (params: {
+    category: 'Runbook' | 'Historical Ticket' | 'System Doc';
+    title: string;
+    summary: string;
+    owner: string;
+    commands?: string;
+  }) => Promise<string | null>;
+  refreshAll: () => Promise<void>;
   markAllNotificationsRead: () => void;
   resetDemoData: () => void;
   refreshEvaluation: (range?: string, suite?: string) => Promise<void>;
@@ -317,7 +334,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const approveIncidentGate = useCallback(
-    (incidentId: string) => {
+    (incidentId: string, note = '') => {
       const targetApproval = approvals.find((a) => a.incidentId === incidentId);
       setApprovals((prev) => prev.filter((a) => a.incidentId !== incidentId));
       markIncidentResolved(incidentId, 'Alex Kim', true);
@@ -327,12 +344,13 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         agentKey: 'executor',
         eventType: 'Approval',
         risk: targetApproval?.risk || 'High',
-        details: `Operator Alex Kim approved remediation for ${incidentId}`,
+        details: `Operator Alex Kim approved remediation for ${incidentId}` + (note ? ` (${note})` : ''),
         actor: 'Alex Kim',
         result: 'Success',
         payload: {
           incident: incidentId,
           approved_by: 'Alex Kim',
+          note,
           policy: 'v2.4-strict',
           execution: 'COMPLETED',
         },
@@ -341,7 +359,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       void fetch(`/api/incidents/${encodeURIComponent(incidentId)}/decide`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'approve', actor: 'Alex Kim' }),
+        body: JSON.stringify({ action: 'approve', actor: 'Alex Kim', note }),
       })
         .then(() => syncFromBackend())
         .catch(() => {});
@@ -350,7 +368,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const rejectIncidentGate = useCallback(
-    (incidentId: string) => {
+    (incidentId: string, note = '') => {
       const ts = nowUtcTime();
       setApprovals((prev) => prev.filter((a) => a.incidentId !== incidentId));
       setIncidents((prev) =>
@@ -371,7 +389,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 id: `tl-rej-${Date.now()}`,
                 agent: 'Human Operator (Alex Kim)',
                 timestamp: ts,
-                summary: 'Rejected proposed high-risk action; incident escalated to on-call SRE.',
+                summary: `Rejected proposed high-risk action${note ? ` (${note})` : ''}; incident escalated to on-call SRE.`,
                 toolName: 'reject_human_approval',
                 toolCall: `reject_human_approval(incident="${incidentId}", operator="Alex Kim")\n→ execution halted; paged sre-primary`,
                 status: 'critical',
@@ -386,13 +404,14 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         agentKey: 'planner',
         eventType: 'Approval',
         risk: 'High',
-        details: `Operator Alex Kim rejected high-risk remediation on ${incidentId}; escalated`,
+        details: `Operator Alex Kim rejected high-risk remediation on ${incidentId}; escalated` + (note ? ` (${note})` : ''),
         actor: 'Alex Kim',
         result: 'Blocked',
         payload: {
           incident: incidentId,
           decision: 'REJECTED',
           operator: 'Alex Kim',
+          note,
           escalated_to: 'sre-primary',
         },
       });
@@ -400,7 +419,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       void fetch(`/api/incidents/${encodeURIComponent(incidentId)}/decide`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'reject', actor: 'Alex Kim' }),
+        body: JSON.stringify({ action: 'reject', actor: 'Alex Kim', note }),
       })
         .then(() => syncFromBackend())
         .catch(() => {});
@@ -409,19 +428,19 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const approveApproval = useCallback(
-    (approvalId: string) => {
+    (approvalId: string, note?: string) => {
       const found = approvals.find((a) => a.id === approvalId);
       if (!found) return;
-      approveIncidentGate(found.incidentId);
+      approveIncidentGate(found.incidentId, note);
     },
     [approvals, approveIncidentGate]
   );
 
   const rejectApproval = useCallback(
-    (approvalId: string) => {
+    (approvalId: string, note?: string) => {
       const found = approvals.find((a) => a.id === approvalId);
       if (!found) return;
-      rejectIncidentGate(found.incidentId);
+      rejectIncidentGate(found.incidentId, note);
     },
     [approvals, rejectIncidentGate]
   );
@@ -910,6 +929,89 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, []);
 
+  const ingestIncident = useCallback(
+    async (params: {
+      title: string;
+      service: string;
+      severity: Severity;
+      rawAlerts: string[];
+      rawLogs: string[];
+      requireHumanApproval: boolean;
+      simulateValidationFailure: boolean;
+    }): Promise<{ incidentId: string; status: string } | null> => {
+      try {
+        const res = await fetch('/api/incidents/ingest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: params.title,
+            service: params.service,
+            severity: params.severity,
+            raw_alerts: params.rawAlerts,
+            raw_logs: params.rawLogs,
+            require_human_approval: params.requireHumanApproval,
+            simulate_validation_failure: params.simulateValidationFailure,
+          }),
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        await syncFromBackend();
+        const incId = data.incident?.incident_id;
+        const status = data.incident?.status;
+        if (incId) {
+          pushToast(
+            `Ingested ${incId}`,
+            `Status: ${status} • Root cause: ${data.incident?.root_cause ?? 'Analyzed'}`,
+            status === 'Rolled Back' ? 'critical' : status === 'Awaiting Approval' ? 'warning' : 'primary'
+          );
+          return { incidentId: incId, status };
+        }
+        return null;
+      } catch {
+        pushToast('Ingestion failed', 'Could not reach /api/incidents/ingest.', 'critical');
+        return null;
+      }
+    },
+    [pushToast, syncFromBackend]
+  );
+
+  const addKbDocument = useCallback(
+    async (params: {
+      category: 'Runbook' | 'Historical Ticket' | 'System Doc';
+      title: string;
+      summary: string;
+      owner: string;
+      commands?: string;
+    }): Promise<string | null> => {
+      try {
+        const steps = params.commands?.trim()
+          ? [{ order: 1, title: '1. Execute documented verification & command', risk: 'Low', commands: params.commands.trim() }]
+          : [];
+        const res = await fetch('/api/kb', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category: params.category,
+            title: params.title,
+            summary: params.summary,
+            owner: params.owner || 'sre-core',
+            steps,
+          }),
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        await syncFromBackend();
+        const docId = data.document?.doc_id ?? null;
+        pushToast('KB document indexed', `${docId || 'New doc'} added to live RAG index.`, 'primary');
+        return docId;
+      } catch {
+        pushToast('KB save failed', 'Could not save document to /api/kb.', 'critical');
+        return null;
+      }
+    },
+    [pushToast, syncFromBackend]
+  );
+
   const openIncidentsCount = useMemo(
     () =>
       incidents.filter((i) => i.status !== 'Resolved' && i.status !== 'Rolled Back').length,
@@ -964,6 +1066,9 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     runEvaluationBenchmark,
     verifyAuditChain,
     fetchIncidentSummary,
+    ingestIncident,
+    addKbDocument,
+    refreshAll: syncFromBackend,
   };
 
   return <AegisContext.Provider value={value}>{children}</AegisContext.Provider>;
