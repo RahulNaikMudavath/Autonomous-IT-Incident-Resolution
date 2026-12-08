@@ -235,3 +235,12 @@ export interface NotificationItem {
   tone: 'warning' | 'critical' | 'primary';
   read: boolean;
 }
+
+export interface ResolutionTrendPoint {
+  date: string;
+  fullDate: string;
+  medianMinutes: number;
+  p95Minutes: number;
+  manualBaselineMinutes: number;
+  incidentsResolved: number;
+}
