@@ -39,6 +39,24 @@ def db_session() -> Iterator[sqlite3.Connection]:
 def init_db() -> None:
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     with db_session() as conn:
+        cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(incidents)").fetchall()
+        }
+        if cols and "date_bucket" not in cols:
+            for tbl in (
+                "timeline_events",
+                "hypotheses",
+                "remediation_steps",
+                "approvals",
+                "audit_events",
+                "kb_documents",
+                "agents",
+                "simulation_runs",
+                "evaluation_runs",
+                "incidents",
+            ):
+                conn.execute(f"DROP TABLE IF EXISTS {tbl}")
         conn.executescript(schema_sql)
 
 
