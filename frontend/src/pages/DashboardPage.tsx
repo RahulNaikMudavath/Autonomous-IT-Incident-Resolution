@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
+import { ResolutionTrendChart } from '../components/ResolutionTrendChart';
 import { useAegis } from '../context/AegisContext';
 
 export const DashboardPage: React.FC = () => {
@@ -363,6 +364,9 @@ export const DashboardPage: React.FC = () => {
           </ul>
         </section>
       </div>
+
+      {/* 30-DAY RESOLUTION TIME TRENDS */}
+      <ResolutionTrendChart />
 
       {/* BOTTOM ROW: 3 Chart Cards */}
       <section
