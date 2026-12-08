@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from backend.app.config import settings
 from backend.app.db.database import db_session
+from backend.app.db.seed import seed_database
 from backend.app.services.audit import AuditService
 from backend.app.services.orchestrator import MultiAgentOrchestrator, SCENARIO_PRESETS
 from backend.app.services.rag import KnowledgeBaseRAG
@@ -32,6 +33,7 @@ class SimulatorRunRequest(BaseModel):
     target_service: str = "prod-db-02"
     severity: str = "High"
     require_human_approval: bool = True
+    incident_id: str | None = None
 
 
 class IncidentActionRequest(BaseModel):
@@ -60,6 +62,303 @@ def get_sidebar_counts() -> dict[str, Any]:
 @router.get("/health")
 def health() -> dict[str, Any]:
     return {"status": "ok", "gemini_live": orchestrator.gemini.is_live, "policy": settings.policy_version}
+
+
+def _agent_key_from_name(name: str) -> str:
+    low = (name or "").lower()
+    if "triage" in low:
+        return "triage"
+    if "investigat" in low:
+        return "investigation"
+    if "plan" in low or "remediation" in low:
+        return "planner"
+    if "exec" in low:
+        return "executor"
+    if "valid" in low:
+        return "validation"
+    return "orchestrator"
+
+
+def _pipeline_id_from_name(name: str) -> str:
+    return _agent_key_from_name(name)
+
+
+def _format_bootstrap_payload() -> dict[str, Any]:
+    with db_session() as conn:
+        inc_rows = conn.execute("SELECT * FROM incidents ORDER BY opened_at DESC").fetchall()
+        tl_rows = conn.execute("SELECT * FROM timeline_events ORDER BY id ASC").fetchall()
+        hyp_rows = conn.execute("SELECT * FROM hypotheses ORDER BY rank ASC").fetchall()
+        step_rows = conn.execute("SELECT * FROM remediation_steps ORDER BY step_order ASC").fetchall()
+        apr_rows = conn.execute("SELECT * FROM approvals WHERE status = 'Pending' ORDER BY requested_at DESC").fetchall()
+        audit_rows = conn.execute("SELECT * FROM audit_events ORDER BY seq DESC").fetchall()
+        agent_rows = conn.execute("SELECT * FROM agents").fetchall()
+        kb_rows = conn.execute("SELECT * FROM kb_documents ORDER BY used_in_count DESC").fetchall()
+
+    tl_by_inc: dict[str, list[dict[str, Any]]] = {}
+    for r in tl_rows:
+        tl_by_inc.setdefault(r["incident_id"], []).append(dict(r))
+
+    hyp_by_inc: dict[str, list[dict[str, Any]]] = {}
+    for r in hyp_rows:
+        hyp_by_inc.setdefault(r["incident_id"], []).append(dict(r))
+
+    step_by_inc: dict[str, list[dict[str, Any]]] = {}
+    for r in step_rows:
+        step_by_inc.setdefault(r["incident_id"], []).append(dict(r))
+
+    apr_by_inc = {r["incident_id"]: dict(r) for r in apr_rows}
+
+    incidents_out: list[dict[str, Any]] = []
+    for r in inc_rows:
+        d = dict(r)
+        inc_id = d["id"]
+        raw_pipe = json.loads(d.get("pipeline_json") or "[]")
+        raw_ev = json.loads(d.get("evidence_json") or "{}")
+        raw_val = json.loads(d.get("validation_json") or "{}")
+
+        pipeline = [
+            {
+                "id": _pipeline_id_from_name(p.get("name", "")),
+                "label": p.get("name", ""),
+                "status": "In Progress" if p.get("status") == "Working" else p.get("status", "Pending"),
+            }
+            for p in raw_pipe
+        ]
+
+        timeline = []
+        for t in tl_by_inc.get(inc_id, []):
+            tone = t.get("dot_tone", "primary")
+            st = "warning" if tone == "warning" else ("critical" if tone == "critical" else "ok")
+            timeline.append({
+                "id": f"tl-{t['id']}",
+                "agent": t["agent_name"],
+                "timestamp": t["timestamp_utc"],
+                "summary": t["message"],
+                "toolName": t["tool_call"].split("(")[0],
+                "toolCall": f"{t['tool_call']}\n{t['tool_output']}",
+                "status": st,
+            })
+
+        logs = []
+        for l in raw_ev.get("logs", []):
+            line = l.get("line", "")
+            parts = line.split(" ", 3)
+            ts = parts[0] if len(parts) > 0 else "00:00:00"
+            src = parts[1].strip("[]") if len(parts) > 1 else d["service"]
+            lvl = parts[2] if len(parts) > 2 and parts[2] in ("INFO", "WARN", "ERROR") else ("ERROR" if l.get("tone") == "critical" else ("WARN" if l.get("tone") == "warning" else "INFO"))
+            msg = parts[3] if len(parts) > 3 else line
+            logs.append({"timestamp": ts, "source": src, "level": lvl, "message": msg})
+
+        metrics = [
+            {
+                "label": m.get("label", ""),
+                "value": m.get("value", ""),
+                "sublabel": m.get("sub", ""),
+                "tone": "normal" if m.get("tone") in (None, "surface") else m.get("tone"),
+            }
+            for m in raw_ev.get("metrics", [])
+        ]
+
+        related_tickets = [
+            {"id": rt.get("id", ""), "title": rt.get("title", ""), "status": rt.get("status", "Resolved")}
+            for rt in raw_ev.get("tickets", [])
+        ]
+
+        rb = raw_ev.get("runbook", {})
+        runbook_excerpt = {
+            "id": rb.get("id", "RB-104"),
+            "title": rb.get("title", "RB-104"),
+            "matchRate": rb.get("match", "95% match"),
+            "summary": rb.get("excerpt", ""),
+        }
+
+        hyps = [
+            {
+                "label": f"{h['rank']}. {h['title']}",
+                "confidence": h["confidence_pct"],
+                "tone": "primary" if idx == 0 else ("warning" if idx == 1 else "muted"),
+            }
+            for idx, h in enumerate(hyp_by_inc.get(inc_id, []))
+        ]
+
+        plan = [
+            {
+                "stepNumber": st["step_order"],
+                "title": st["title"],
+                "risk": st["risk_tier"],
+                "tool": f"tool: {st['tool_name']}",
+                "policyNote": st["policy_label"],
+                "rollback": f"Rollback: {st['rollback_spec']}",
+                "requiresApproval": st["status"] == "Needs Approval",
+                "executed": st["status"] in ("Executed", "Auto-Approved"),
+            }
+            for st in step_by_inc.get(inc_id, [])
+        ]
+
+        pending_apr = apr_by_inc.get(inc_id)
+        approval_gate = None
+        if pending_apr:
+            approval_gate = {
+                "stepNumber": pending_apr["step_order"],
+                "title": pending_apr["title"],
+                "risk": pending_apr["risk_tier"],
+                "description": pending_apr["expected_impact"],
+            }
+
+        opened_utc = (d["opened_at"].split(" ")[1][:5] + " UTC") if " " in d["opened_at"] else d["opened_at"]
+        incidents_out.append({
+            "id": inc_id,
+            "title": d["title"],
+            "service": d["service"],
+            "serviceDetail": d["service_detail"],
+            "severity": d["severity"],
+            "status": d["status"],
+            "assignedAgent": d["assigned_agent"],
+            "assignedAgentId": _agent_key_from_name(d["assigned_agent"]),
+            "agentShortId": d["agent_short"],
+            "ttr": d["ttr_display"],
+            "openedRelative": "just now" if d["is_simulated"] else "6m ago",
+            "openedUtc": opened_utc,
+            "openedTimestamp": d["opened_at"],
+            "needsApproval": d["status"] == "Awaiting Approval",
+            "dateBucket": "24h",
+            "pipeline": pipeline,
+            "timeline": timeline,
+            "logs": logs,
+            "metrics": metrics,
+            "relatedTickets": related_tickets,
+            "runbookExcerpt": runbook_excerpt,
+            "hypotheses": hyps,
+            "remediationPlan": plan,
+            "approvalGate": approval_gate,
+            "validation": {
+                "verified": d["status"] == "Resolved",
+                "note": raw_val.get("description", ""),
+                "pairs": [
+                    {
+                        "label": c.get("label", ""),
+                        "before": c.get("before", ""),
+                        "beforeTone": "critical" if c.get("before_tone") == "critical" else "warning",
+                        "after": c.get("after", ""),
+                    }
+                    for c in raw_val.get("checks", [])
+                ],
+            },
+        })
+
+    approvals_out = [
+        {
+            "id": a["id"],
+            "incidentId": a["incident_id"],
+            "risk": a["risk_tier"],
+            "agentId": a["agent_short"],
+            "requestedAgo": a["requested_rel"],
+            "title": a["title"],
+            "summary": a["rationale"],
+            "expectedImpact": a["expected_impact"],
+            "rollbackPlan": a["rollback_plan"],
+        }
+        for a in apr_rows
+    ]
+
+    audit_out = [
+        {
+            "id": ev["event_id"],
+            "timestamp": ev["timestamp_utc"],
+            "incidentId": ev["incident_id"],
+            "agent": ev["agent"],
+            "agentKey": _agent_key_from_name(ev["agent"]),
+            "eventType": ev["event_type"],
+            "risk": ev["risk_tier"],
+            "details": ev["details"],
+            "actor": ev["actor"],
+            "result": ev["result"],
+            "dateBucket": "24h",
+            "payload": json.loads(ev["payload_json"]),
+        }
+        for ev in audit_rows
+    ]
+
+    agents_out = []
+    for ag in agent_rows:
+        lat_ms = ag["avg_latency_ms"]
+        lat_str = f"{lat_ms / 1000:.1f}s" if lat_ms >= 1000 else f"{lat_ms}ms"
+        agents_out.append({
+            "id": ag["id"],
+            "name": ag["name"],
+            "status": ag["status"],
+            "description": ag["description"],
+            "permissionScope": ag["permission_scope"],
+            "tools": json.loads(ag["tools_json"] or "[]"),
+            "tasks": ag["tasks_count"],
+            "successRate": f"{ag['success_rate']}%",
+            "latency": lat_str,
+            "logs": [
+                {"time": l.get("ts", ""), "level": l.get("level", "INFO"), "text": l.get("msg", "")}
+                for l in json.loads(ag["recent_logs_json"] or "[]")
+            ],
+        })
+
+    cat_map = {"Runbook": "Runbooks", "Historical Ticket": "Historical Tickets", "System Doc": "System Docs"}
+    kb_out = [
+        {
+            "id": k["doc_id"],
+            "code": k["doc_id"],
+            "category": cat_map.get(k["category"], "Runbooks"),
+            "badgeLabel": k["category"],
+            "title": k["title"],
+            "snippet": k["summary"],
+            "updatedAt": k["updated_at"],
+            "usedInCount": k["used_in_count"],
+            "matchPct": min(98, 78 + k["used_in_count"]),
+            "owner": k["owner"],
+            "verified": True,
+            "steps": [
+                {"stepNumber": s.get("order", idx + 1), "title": s.get("title", ""), "risk": s.get("risk", "Low"), "commands": s.get("commands", "")}
+                for idx, s in enumerate(json.loads(k["steps_json"] or "[]"))
+            ],
+        }
+        for k in kb_rows
+    ]
+
+    integrity = audit_service.verify_chain()
+    return {
+        "incidents": incidents_out,
+        "approvals": approvals_out,
+        "auditEvents": audit_out,
+        "agents": agents_out,
+        "kbDocs": kb_out,
+        "integrity": integrity,
+        "gemini_live": orchestrator.gemini.is_live,
+    }
+
+
+@router.get("/bootstrap")
+def bootstrap_state() -> dict[str, Any]:
+    return _format_bootstrap_payload()
+
+
+@router.post("/reset")
+def reset_demo_state() -> dict[str, Any]:
+    seed_database(force=True)
+    return _format_bootstrap_payload()
+
+
+@router.post("/incidents/{incident_id}/decide")
+def decide_by_incident(incident_id: str, body: ApprovalDecisionRequest) -> dict[str, Any]:
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id FROM approvals WHERE incident_id = ? AND status = 'Pending' LIMIT 1",
+            (incident_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"No pending approval for {incident_id}")
+    return orchestrator.decide_approval(
+        approval_id=row["id"],
+        action=body.action,
+        actor=body.actor,
+        note=body.note,
+    )
 
 
 @router.get("/search")
@@ -392,7 +691,8 @@ def start_simulation(body: SimulatorRunRequest) -> dict[str, Any]:
         target_service=body.target_service,
         severity=body.severity,
         require_human_approval=body.require_human_approval,
-        prefix="SIM",
+        prefix="INC",
+        incident_id_override=body.incident_id,
     )
     sim_id = result["incident_id"]
     preset = result["preset"]
