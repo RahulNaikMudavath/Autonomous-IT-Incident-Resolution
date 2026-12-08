@@ -8,12 +8,107 @@ def _default_pipeline(stage_states: list[tuple[str, str, str]]) -> str:
     )
 
 
+def _seed_service_telemetry(conn) -> None:
+    telemetry_rows = [
+        (
+            "prod-db-02",
+            36.0,
+            94.2,
+            0.2,
+            42,
+            1,
+            2,
+            json.dumps(["/var/log usage > 90% on prod-db-02", "logrotate.service exit status 1"]),
+            json.dumps([{"line": "19:01:02 [logrotate] ERROR skipping /var/log/postgresql due to permissions", "tone": "critical"}]),
+            None,
+            "2026-12-07 19:06:15 UTC",
+        ),
+        (
+            "payments-api",
+            54.0,
+            48.0,
+            18.4,
+            240,
+            1,
+            4,
+            json.dumps(["CrashLoopBackOff on payments-api worker pool", "5xx rate > 15%"]),
+            json.dumps([{"line": "18:58:14 [payments-api] ERROR tls_pool: stale session handle panic", "tone": "critical"}]),
+            None,
+            "2026-12-07 19:01:18 UTC",
+        ),
+        (
+            "web-03",
+            41.2,
+            44.0,
+            0.1,
+            18,
+            1,
+            6,
+            json.dumps([]),
+            json.dumps([{"line": "18:45:00 [autoscaler] INFO replicas stabilized at 6", "tone": "primary"}]),
+            None,
+            "2026-12-07 18:45:00 UTC",
+        ),
+        (
+            "auth-service",
+            38.0,
+            52.0,
+            0.1,
+            21,
+            1,
+            4,
+            json.dumps([]),
+            json.dumps([{"line": "17:30:00 [jvm-gc] INFO heap stabilized at 36%", "tone": "primary"}]),
+            None,
+            "2026-12-07 17:30:00 UTC",
+        ),
+        (
+            "edge-ingress-01",
+            29.0,
+            35.0,
+            11.5,
+            65,
+            0,
+            3,
+            json.dumps(["TLS handshake failure rate 11.5% on edge-ingress-01"]),
+            json.dumps([{"line": "18:18:00 [cert-manager] WARN leaf cert near expiry", "tone": "warning"}]),
+            None,
+            "2026-12-07 18:18:00 UTC",
+        ),
+        (
+            "cache-02",
+            31.0,
+            41.0,
+            0.0,
+            9,
+            1,
+            2,
+            json.dumps([]),
+            json.dumps([{"line": "15:30:00 [redis] INFO replication lag 0ms", "tone": "primary"}]),
+            None,
+            "2026-12-07 15:30:00 UTC",
+        ),
+    ]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO service_telemetry (
+            service, cpu_pct, disk_pct, error_rate_pct, latency_ms,
+            tls_valid, replica_count, active_alerts_json, recent_logs_json, snapshot_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        telemetry_rows,
+    )
+
+
 def seed_database(force: bool = False) -> None:
     init_db()
     with db_session() as conn:
         if not force:
-            count = conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
-            if count > 0:
+            inc_count = conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
+            tel_count = conn.execute("SELECT COUNT(*) FROM service_telemetry").fetchone()[0]
+            if inc_count > 0:
+                if tel_count == 0:
+                    _seed_service_telemetry(conn)
                 return
 
         for table in [
@@ -1185,95 +1280,7 @@ def seed_database(force: bool = False) -> None:
         )
 
         # 11. Seed Live Service Telemetry Baseline
-        telemetry_rows = [
-            (
-                "prod-db-02",
-                36.0,
-                94.2,
-                0.2,
-                42,
-                1,
-                2,
-                json.dumps(["/var/log usage > 90% on prod-db-02", "logrotate.service exit status 1"]),
-                json.dumps([{"line": "19:01:02 [logrotate] ERROR skipping /var/log/postgresql due to permissions", "tone": "critical"}]),
-                None,
-                "2026-12-07 19:06:15 UTC",
-            ),
-            (
-                "payments-api",
-                54.0,
-                48.0,
-                18.4,
-                240,
-                1,
-                4,
-                json.dumps(["CrashLoopBackOff on payments-api worker pool", "5xx rate > 15%"]),
-                json.dumps([{"line": "18:58:14 [payments-api] ERROR tls_pool: stale session handle panic", "tone": "critical"}]),
-                None,
-                "2026-12-07 19:01:18 UTC",
-            ),
-            (
-                "web-03",
-                41.2,
-                44.0,
-                0.1,
-                18,
-                1,
-                6,
-                json.dumps([]),
-                json.dumps([{"line": "18:45:00 [autoscaler] INFO replicas stabilized at 6", "tone": "primary"}]),
-                None,
-                "2026-12-07 18:45:00 UTC",
-            ),
-            (
-                "auth-service",
-                38.0,
-                52.0,
-                0.1,
-                21,
-                1,
-                4,
-                json.dumps([]),
-                json.dumps([{"line": "17:30:00 [jvm-gc] INFO heap stabilized at 36%", "tone": "primary"}]),
-                None,
-                "2026-12-07 17:30:00 UTC",
-            ),
-            (
-                "edge-ingress-01",
-                29.0,
-                35.0,
-                11.5,
-                65,
-                0,
-                3,
-                json.dumps(["TLS handshake failure rate 11.5% on edge-ingress-01"]),
-                json.dumps([{"line": "18:18:00 [cert-manager] WARN leaf cert near expiry", "tone": "warning"}]),
-                None,
-                "2026-12-07 18:18:00 UTC",
-            ),
-            (
-                "cache-02",
-                31.0,
-                41.0,
-                0.0,
-                9,
-                1,
-                2,
-                json.dumps([]),
-                json.dumps([{"line": "15:30:00 [redis] INFO replication lag 0ms", "tone": "primary"}]),
-                None,
-                "2026-12-07 15:30:00 UTC",
-            ),
-        ]
-        conn.executemany(
-            """
-            INSERT INTO service_telemetry (
-                service, cpu_pct, disk_pct, error_rate_pct, latency_ms,
-                tls_valid, replica_count, active_alerts_json, recent_logs_json, snapshot_json, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            telemetry_rows,
-        )
+        _seed_service_telemetry(conn)
 
 
 if __name__ == "__main__":

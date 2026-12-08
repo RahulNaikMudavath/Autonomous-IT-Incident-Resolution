@@ -320,3 +320,16 @@ export interface AuditVerificationResult {
   head_sha256_short: string;
   broken_seq: number | null;
 }
+
+export interface ServiceTelemetryItem {
+  service: string;
+  cpu_pct: number;
+  disk_pct: number;
+  error_rate_pct: number;
+  latency_ms: number;
+  tls_valid: number;
+  replica_count: number;
+  active_alerts: string[];
+  recent_logs: Array<{ line: string; tone?: string }>;
+  updated_at: string;
+}

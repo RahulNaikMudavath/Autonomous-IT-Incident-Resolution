@@ -266,3 +266,45 @@ def test_phase2_telemetry_ingest_autorollback_and_kb_create(client: TestClient):
     # Audit hash chain remains cryptographically valid across all mutations
     verify = client.get("/api/audit/verify").json()
     assert verify["verified"] is True
+
+
+def test_phase3_alertmanager_webhook_and_system_status(client: TestClient):
+    boot = client.get("/api/bootstrap").json()
+    assert "telemetry" in boot
+    assert len(boot["telemetry"]) >= 6
+
+    status = client.get("/api/system/status")
+    assert status.status_code == 200
+    st_json = status.json()
+    assert st_json["webhook_url"] == "/api/webhooks/alertmanager"
+    assert st_json["integrity"]["verified"] is True
+
+    hook = client.post(
+        "/api/webhooks/alertmanager",
+        json={
+            "receiver": "prometheus-prod",
+            "status": "firing",
+            "alerts": [
+                {
+                    "labels": {
+                        "alertname": "HighCPUUtilization",
+                        "service": "web-03",
+                        "severity": "medium",
+                    },
+                    "annotations": {
+                        "summary": "High CPU spike triggered by Prometheus Alertmanager",
+                        "description": "cpu_utilization sustained > 96% on web-03",
+                    },
+                }
+            ],
+        },
+    )
+    assert hook.status_code == 200
+    hk_json = hook.json()
+    assert hk_json["ok"] is True
+    assert hk_json["incident"]["status"] == "Resolved"
+    assert hk_json["incident"]["service"] == "web-03"
+
+    cfg = client.post("/api/system/gemini-key", json={"api_key": "", "model": "gemini-2.5-flash"})
+    assert cfg.status_code == 200
+    assert cfg.json()["gemini_live"] is False

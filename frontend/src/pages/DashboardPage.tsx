@@ -4,6 +4,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Cpu,
   Flame,
   ShieldBan,
   TrendingDown,
@@ -18,6 +19,7 @@ import { useAegis } from '../context/AegisContext';
 export const DashboardPage: React.FC = () => {
   const {
     incidents,
+    telemetry,
     navigate,
     openIncidentsCount,
     autoResolvedTodayCount,
@@ -544,6 +546,85 @@ export const DashboardPage: React.FC = () => {
           </div>
         </article>
       </section>
+
+      {/* LIVE SERVICE TELEMETRY & CONNECTORS MATRIX */}
+      {telemetry.length > 0 && (
+        <section
+          aria-labelledby="telemetry-heading"
+          className="bg-surface border border-border rounded-md overflow-hidden"
+        >
+          <header className="px-gutter-lg py-gutter-md border-b border-border flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div className="flex items-center gap-gutter-sm">
+              <Cpu className="w-4 h-4 text-primary" aria-hidden="true" />
+              <h2 id="telemetry-heading" className="font-headline text-headline-md text-on-surface">
+                Live Infrastructure Telemetry
+              </h2>
+            </div>
+            <span className="font-mono text-mono-sm text-on-surface-muted tabular-nums">
+              {telemetry.length} monitored services
+            </span>
+          </header>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter-md p-gutter-lg">
+            {telemetry.map((svc) => {
+              const degraded =
+                svc.disk_pct >= 85 ||
+                svc.cpu_pct >= 85 ||
+                svc.error_rate_pct >= 2.0 ||
+                svc.tls_valid === 0;
+              return (
+                <button
+                  key={svc.service}
+                  type="button"
+                  onClick={() => navigate('incidents')}
+                  className={`text-left p-gutter-md rounded bg-background border transition-colors hover:bg-surface-elevated flex flex-col gap-2 ${
+                    degraded ? 'border-warning/40' : 'border-border'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span className="font-mono text-mono-sm text-on-surface font-medium">
+                      {svc.service}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-label text-label-sm ${
+                        degraded
+                          ? 'bg-warning-container border-warning/30 text-on-warning-container'
+                          : 'bg-primary-container border-primary/30 text-on-primary-container'
+                      }`}
+                    >
+                      {degraded ? 'Alerting' : 'Healthy'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 font-mono text-mono-sm tabular-nums">
+                    <div>
+                      <span className="text-on-surface-muted block text-[11px]">CPU</span>
+                      <span className={svc.cpu_pct >= 85 ? 'text-critical' : 'text-on-surface'}>
+                        {svc.cpu_pct}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-on-surface-muted block text-[11px]">Disk</span>
+                      <span className={svc.disk_pct >= 85 ? 'text-critical' : 'text-on-surface'}>
+                        {svc.disk_pct}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-on-surface-muted block text-[11px]">5xx</span>
+                      <span className={svc.error_rate_pct >= 2 ? 'text-critical' : 'text-primary'}>
+                        {svc.error_rate_pct}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-on-surface-muted font-mono text-[11px] pt-1 border-t border-border">
+                    <span>{svc.replica_count} replicas · {svc.latency_ms}ms</span>
+                    <span>{svc.tls_valid ? 'TLS OK' : 'TLS Expired'}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </ConsoleShell>
   );
 };
