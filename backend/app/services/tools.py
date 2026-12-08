@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backend.app.db.database import db_session
+from backend.app.services.host_telemetry import SandboxTargetManager
 
 
 def _utc_now() -> str:
@@ -158,8 +159,11 @@ class AutomationTool:
 
     def __init__(self, monitoring: MonitoringTool) -> None:
         self.monitoring = monitoring
+        self.sandbox = SandboxTargetManager()
 
     def capture_snapshot(self, service: str) -> dict[str, Any]:
+        if service == "sandbox-target":
+            self.sandbox.capture_snapshot()
         m = self.monitoring.get_metrics(service)
         snap = {
             "cpu_pct": m["cpu_pct"],
@@ -241,10 +245,14 @@ class AutomationTool:
                 """,
                 (cpu, disk, err, lat, tls, replicas, _utc_now(), service),
             )
+        if service == "sandbox-target":
+            summary = self.sandbox.execute_action(tool_name)
         return {"tool": tool_name, "service": service, "output": summary, "metrics": self.monitoring.get_metrics(service)}
 
     def rollback_service(self, service: str) -> dict[str, Any]:
         """Restore pre-change snapshot metrics when validation fails or operator initiates rollback."""
+        if service == "sandbox-target":
+            self.sandbox.rollback()
         m = self.monitoring.get_metrics(service)
         snap = m.get("snapshot")
         if snap:

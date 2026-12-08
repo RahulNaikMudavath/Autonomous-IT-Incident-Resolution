@@ -18,6 +18,7 @@ htmlcov/
 *.sqlite
 *.sqlite3
 backend/data/*.db
+backend/sandbox_target/
 
 # Node / Frontend Build
 node_modules/

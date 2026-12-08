@@ -13,6 +13,7 @@ from backend.app.config import settings
 from backend.app.db.database import db_session
 from backend.app.db.seed import seed_database
 from backend.app.services.audit import AuditService
+from backend.app.services.host_telemetry import SandboxTargetManager, get_live_host_metrics
 from backend.app.services.orchestrator import MultiAgentOrchestrator, SCENARIO_PRESETS
 from backend.app.services.rag import KnowledgeBaseRAG
 
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/api", tags=["api"])
 orchestrator = MultiAgentOrchestrator()
 rag_service = KnowledgeBaseRAG(orchestrator.gemini)
 audit_service = AuditService()
+sandbox_mgr = SandboxTargetManager()
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -368,6 +370,8 @@ def _format_bootstrap_payload() -> dict[str, Any]:
         "kbDocs": kb_out,
         "notifications": notifications_out,
         "telemetry": _get_telemetry_items(),
+        "hostTelemetry": get_live_host_metrics(),
+        "sandboxStatus": sandbox_mgr.get_status(),
         "dashboardStats": _build_dashboard_stats(),
         "evaluation": _build_evaluation_payload(range_key="7d", suite="all"),
         "integrity": integrity,
@@ -1139,3 +1143,56 @@ def configure_gemini_runtime(body: GeminiConfigRequest) -> dict[str, Any]:
         "gemini_live": live,
         "gemini_model": orchestrator.gemini.model_name,
     }
+
+
+@router.get("/host/metrics")
+def live_host_metrics() -> dict[str, Any]:
+    return get_live_host_metrics()
+
+
+class SandboxFaultRequest(BaseModel):
+    fault_type: str = "disk-full"
+    dispatch_incident: bool = True
+    require_human_approval: bool = True
+    simulate_validation_failure: bool = False
+
+
+@router.get("/sandbox/status")
+def get_sandbox_status() -> dict[str, Any]:
+    return sandbox_mgr.get_status()
+
+
+@router.post("/sandbox/fault")
+def inject_sandbox_fault(body: SandboxFaultRequest) -> dict[str, Any]:
+    status = sandbox_mgr.inject_fault(body.fault_type)
+    inc_result = None
+    if body.dispatch_incident:
+        real_logs = [entry["line"] for entry in status.get("recent_logs", [])]
+        title_map = {
+            "disk-full": "Sandbox disk archive accumulation on sandbox-target",
+            "cpu-spike": "Sandbox worker CPU utilization > 95% on sandbox-target",
+            "service-crash": "Sandbox HTTP 5xx failure spike on sandbox-target",
+        }
+        inc_result = orchestrator.ingest_custom_incident(
+            title=title_map.get(body.fault_type, f"Sandbox fault {body.fault_type} on sandbox-target"),
+            service="sandbox-target",
+            severity="High" if body.fault_type == "disk-full" else "Medium",
+            raw_alerts=[
+                f"sandbox_logs_kb={status['logs_size_kb']}",
+                f"sandbox_archive_files={status['archive_files']}",
+            ],
+            raw_logs=real_logs,
+            require_human_approval=body.require_human_approval,
+            simulate_validation_failure=body.simulate_validation_failure,
+            actor="sandbox-probe",
+        )
+    return {
+        "ok": True,
+        "sandbox": sandbox_mgr.get_status(),
+        "incident": inc_result,
+    }
+
+
+@router.post("/sandbox/reset")
+def reset_sandbox_target() -> dict[str, Any]:
+    return {"ok": True, "sandbox": sandbox_mgr.reset()}
