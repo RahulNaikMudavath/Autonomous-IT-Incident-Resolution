@@ -3,12 +3,15 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  Check,
   CheckSquare,
+  Copy,
   Cpu,
   Flame,
   FlaskConical,
   LayoutDashboard,
   Menu,
+  Plug,
   RotateCcw,
   ScrollText,
   Search,
@@ -31,6 +34,10 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
     kbDocs,
     agents,
     geminiLive,
+    integrityVerified,
+    headHash,
+    configureGeminiKey,
+    pushToast,
     notifications,
     markAllNotificationsRead,
     openIncidentsCount,
@@ -45,6 +52,11 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
   const [searchFocused, setSearchFocused] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [connectorsOpen, setConnectorsOpen] = useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [geminiModelInput, setGeminiModelInput] = useState('gemini-2.5-flash');
+  const [savingGemini, setSavingGemini] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
@@ -502,6 +514,17 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
                     type="button"
                     onClick={() => {
                       setProfileOpen(false);
+                      setConnectorsOpen(true);
+                    }}
+                    className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-on-surface flex items-center gap-2"
+                  >
+                    <Plug className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                    System Connectors &amp; Gemini
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
                       navigate('landing');
                     }}
                     className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-on-surface"
@@ -530,6 +553,122 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
           {children}
         </main>
       </div>
+
+      {/* System Connectors & Gemini Modal */}
+      {connectorsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="connectors-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <div className="w-full max-w-lg rounded-md bg-surface border border-border shadow-2xl overflow-hidden flex flex-col">
+            <header className="px-gutter-lg py-gutter-md border-b border-border flex items-center justify-between gap-4">
+              <div>
+                <h2 id="connectors-modal-title" className="font-headline text-headline-md text-on-surface">
+                  Enterprise Connectors &amp; Gemini AI
+                </h2>
+                <p className="font-body text-body-sm text-on-surface-muted">
+                  Live LLM reasoning status, Alertmanager webhook intake, and policy engine metadata.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConnectorsOpen(false)}
+                aria-label="Close modal"
+                className="p-1.5 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </header>
+
+            <div className="p-gutter-lg flex flex-col gap-gutter-md">
+              <div className="grid grid-cols-2 gap-gutter-sm">
+                <div className="p-3 rounded bg-background border border-border">
+                  <span className="font-label text-label-sm text-on-surface-muted">Reasoning Mode</span>
+                  <div className="mt-1 flex items-center gap-1.5 font-mono text-mono-sm text-on-surface">
+                    <span className={`w-2 h-2 rounded-full ${geminiLive ? 'bg-primary' : 'bg-warning'}`} />
+                    {geminiLive ? 'Gemini Live' : 'Deterministic Fallback'}
+                  </div>
+                </div>
+                <div className="p-3 rounded bg-background border border-border">
+                  <span className="font-label text-label-sm text-on-surface-muted">Policy &amp; Audit Chain</span>
+                  <div className="mt-1 font-mono text-mono-sm text-primary">
+                    v2.4-strict · {integrityVerified ? headHash : 'Verify needed'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 rounded bg-background border border-border flex flex-col gap-1.5">
+                <span className="font-label text-label-md text-on-surface">Alertmanager Webhook Endpoint</span>
+                <div className="flex items-center justify-between gap-2">
+                  <code className="font-mono text-mono-sm text-primary truncate">
+                    POST {window.location.origin}/api/webhooks/alertmanager
+                  </code>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(`${window.location.origin}/api/webhooks/alertmanager`);
+                      } catch {
+                        // ignore clipboard error
+                      }
+                      setCopiedWebhook(true);
+                      pushToast('Webhook URL copied', 'Alertmanager endpoint copied to clipboard.', 'primary');
+                      window.setTimeout(() => setCopiedWebhook(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border hover:bg-surface-elevated font-label text-label-sm text-on-surface shrink-0"
+                  >
+                    {copiedWebhook ? <Check className="w-3.5 h-3.5 text-primary" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedWebhook ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSavingGemini(true);
+                  const live = await configureGeminiKey(geminiKeyInput, geminiModelInput);
+                  setSavingGemini(false);
+                  if (live) {
+                    setGeminiKeyInput('');
+                    setConnectorsOpen(false);
+                  }
+                }}
+                className="flex flex-col gap-gutter-sm pt-2 border-t border-border"
+              >
+                <span className="font-label text-label-md text-on-surface">
+                  Connect Google Gemini API Key (session memory only)
+                </span>
+                <input
+                  type="password"
+                  value={geminiKeyInput}
+                  onChange={(e) => setGeminiKeyInput(e.target.value)}
+                  placeholder="AIza... (leave blank to keep offline deterministic fallback)"
+                  className="px-3 py-2 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+                <div className="flex items-center gap-gutter-sm">
+                  <input
+                    type="text"
+                    value={geminiModelInput}
+                    onChange={(e) => setGeminiModelInput(e.target.value)}
+                    placeholder="gemini-2.5-flash"
+                    className="flex-1 px-3 py-2 rounded bg-background border border-border font-mono text-mono-sm text-on-surface focus:outline-none focus:border-primary"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingGemini}
+                    className="px-gutter-md py-2 rounded bg-primary hover:bg-primary-hover text-on-primary font-label text-label-md font-medium disabled:opacity-60"
+                  >
+                    {savingGemini ? 'Applying…' : 'Apply Gemini Config'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Live Toast Notifications */}
       {toasts.length > 0 && (

@@ -10,6 +10,7 @@ import {
   KnowledgeDoc,
   NotificationItem,
   RoutePath,
+  ServiceTelemetryItem,
   Severity,
   SimulatorScenario,
 } from '../types/aegis';
@@ -35,6 +36,7 @@ interface AegisContextValue {
   auditEvents: AuditEvent[];
   agents: AgentInfo[];
   kbDocs: KnowledgeDoc[];
+  telemetry: ServiceTelemetryItem[];
   dashboardStats: DashboardStats | null;
   evaluationData: EvaluationData | null;
   isLoading: boolean;
@@ -80,6 +82,7 @@ interface AegisContextValue {
     commands?: string;
   }) => Promise<string | null>;
   refreshAll: () => Promise<void>;
+  configureGeminiKey: (apiKey: string, model?: string) => Promise<boolean>;
   markAllNotificationsRead: () => void;
   resetDemoData: () => void;
   refreshEvaluation: (range?: string, suite?: string) => Promise<void>;
@@ -156,6 +159,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [auditEvents, setAuditEvents] = useState<AuditEvent[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [kbDocs, setKbDocs] = useState<KnowledgeDoc[]>([]);
+  const [telemetry, setTelemetry] = useState<ServiceTelemetryItem[]>([]);
   const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
   const [evaluationData, setEvaluationData] = useState<EvaluationData | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -172,6 +176,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (Array.isArray(data.auditEvents)) setAuditEvents(data.auditEvents);
     if (Array.isArray(data.agents)) setAgents(data.agents);
     if (Array.isArray(data.kbDocs)) setKbDocs(data.kbDocs);
+    if (Array.isArray(data.telemetry)) setTelemetry(data.telemetry);
     if (Array.isArray(data.notifications)) setNotifications(data.notifications);
     if (data.dashboardStats) setDashboardStats(data.dashboardStats);
     if (data.evaluation) setEvaluationData(data.evaluation);
@@ -1012,6 +1017,32 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [pushToast, syncFromBackend]
   );
 
+  const configureGeminiKey = useCallback(
+    async (apiKey: string, model?: string): Promise<boolean> => {
+      try {
+        const res = await fetch('/api/system/gemini-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ api_key: apiKey, model: model || null }),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        setGeminiLive(Boolean(data.gemini_live));
+        pushToast(
+          data.gemini_live ? 'Gemini Live Connected' : 'Deterministic Fallback Active',
+          `Model: ${data.gemini_model || 'gemini-2.5-flash'}`,
+          data.gemini_live ? 'primary' : 'warning'
+        );
+        await syncFromBackend();
+        return Boolean(data.gemini_live);
+      } catch {
+        pushToast('Gemini config failed', 'Could not update runtime configuration.', 'critical');
+        return false;
+      }
+    },
+    [pushToast, syncFromBackend]
+  );
+
   const openIncidentsCount = useMemo(
     () =>
       incidents.filter((i) => i.status !== 'Resolved' && i.status !== 'Rolled Back').length,
@@ -1038,6 +1069,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     auditEvents,
     agents,
     kbDocs,
+    telemetry,
     dashboardStats,
     evaluationData,
     isLoading,
@@ -1069,6 +1101,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ingestIncident,
     addKbDocument,
     refreshAll: syncFromBackend,
+    configureGeminiKey,
   };
 
   return <AegisContext.Provider value={value}>{children}</AegisContext.Provider>;

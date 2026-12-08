@@ -367,11 +367,25 @@ def _format_bootstrap_payload() -> dict[str, Any]:
         "agents": agents_out,
         "kbDocs": kb_out,
         "notifications": notifications_out,
+        "telemetry": _get_telemetry_items(),
         "dashboardStats": _build_dashboard_stats(),
         "evaluation": _build_evaluation_payload(range_key="7d", suite="all"),
         "integrity": integrity,
         "gemini_live": orchestrator.gemini.is_live,
     }
+
+
+def _get_telemetry_items() -> list[dict[str, Any]]:
+    with db_session() as conn:
+        rows = conn.execute("SELECT * FROM service_telemetry ORDER BY service ASC").fetchall()
+    items = []
+    for r in rows:
+        d = dict(r)
+        d["active_alerts"] = json.loads(d.pop("active_alerts_json") or "[]")
+        d["recent_logs"] = json.loads(d.pop("recent_logs_json") or "[]")
+        d["snapshot"] = json.loads(d.pop("snapshot_json") or "null")
+        items.append(d)
+    return items
 
 
 def _build_dashboard_stats() -> dict[str, Any]:
@@ -634,16 +648,7 @@ def list_incidents(
 
 @router.get("/telemetry")
 def list_service_telemetry() -> dict[str, Any]:
-    with db_session() as conn:
-        rows = conn.execute("SELECT * FROM service_telemetry ORDER BY service ASC").fetchall()
-    items = []
-    for r in rows:
-        d = dict(r)
-        d["active_alerts"] = json.loads(d.pop("active_alerts_json") or "[]")
-        d["recent_logs"] = json.loads(d.pop("recent_logs_json") or "[]")
-        d["snapshot"] = json.loads(d.pop("snapshot_json") or "null")
-        items.append(d)
-    return {"items": items}
+    return {"items": _get_telemetry_items()}
 
 
 @router.post("/incidents/ingest")
@@ -1063,3 +1068,74 @@ def run_evaluation_suite(range: str = "7d", suite: str = "all") -> dict[str, Any
                     ),
                 )
     return _build_evaluation_payload(range_key=range, suite=suite)
+
+
+class AlertmanagerAlert(BaseModel):
+    labels: dict[str, str] = {}
+    annotations: dict[str, str] = {}
+
+
+class AlertmanagerWebhookPayload(BaseModel):
+    receiver: str = "aegisops-orchestrator"
+    status: str = "firing"
+    alerts: list[AlertmanagerAlert] = []
+
+
+class GeminiConfigRequest(BaseModel):
+    api_key: str = ""
+    model: str | None = None
+
+
+@router.post("/webhooks/alertmanager")
+def receive_alertmanager_webhook(body: AlertmanagerWebhookPayload) -> dict[str, Any]:
+    alerts = body.alerts or [AlertmanagerAlert(labels={"alertname": "GenericAlert", "service": "prod-db-02", "severity": "High"})]
+    first = alerts[0]
+    service = first.labels.get("service") or first.labels.get("job") or "prod-db-02"
+    raw_sev = (first.labels.get("severity") or "High").capitalize()
+    sev = raw_sev if raw_sev in ("Low", "Medium", "High", "Critical") else "High"
+    title = first.annotations.get("summary") or f"{first.labels.get('alertname', 'Alert')} on {service}"
+    raw_alerts = [
+        f"{a.labels.get('alertname', 'Alert')}: {a.annotations.get('summary') or a.annotations.get('description') or 'firing'}"
+        for a in alerts
+    ]
+    raw_logs = [
+        a.annotations.get("description", "")
+        for a in alerts
+        if a.annotations.get("description")
+    ]
+    result = orchestrator.ingest_custom_incident(
+        title=title,
+        service=service,
+        severity=sev,
+        raw_alerts=raw_alerts,
+        raw_logs=raw_logs,
+        require_human_approval=True,
+        actor=f"webhook:{body.receiver}",
+    )
+    return {"ok": True, "receiver": body.receiver, "incident": result}
+
+
+@router.get("/system/status")
+def system_status() -> dict[str, Any]:
+    with db_session() as conn:
+        inc_cnt = conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
+        kb_cnt = conn.execute("SELECT COUNT(*) FROM kb_documents").fetchone()[0]
+        svc_cnt = conn.execute("SELECT COUNT(*) FROM service_telemetry").fetchone()[0]
+    return {
+        "gemini_live": orchestrator.gemini.is_live,
+        "gemini_model": orchestrator.gemini.model_name,
+        "policy_version": settings.policy_version,
+        "webhook_url": "/api/webhooks/alertmanager",
+        "counts": {"incidents": inc_cnt, "kb_documents": kb_cnt, "services": svc_cnt},
+        "integrity": audit_service.verify_chain(),
+    }
+
+
+@router.post("/system/gemini-key")
+def configure_gemini_runtime(body: GeminiConfigRequest) -> dict[str, Any]:
+    live = orchestrator.gemini.configure(body.api_key, body.model)
+    return {
+        "ok": True,
+        "gemini_live": live,
+        "gemini_model": orchestrator.gemini.model_name,
+    }

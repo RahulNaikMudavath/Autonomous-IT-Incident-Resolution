@@ -12,14 +12,27 @@ class GeminiService:
 
     def __init__(self) -> None:
         self._client = None
+        self.model_name = settings.gemini_model
         if settings.gemini_api_key:
-            try:
-                from google import genai  # type: ignore
+            self.configure(settings.gemini_api_key, settings.gemini_model)
 
-                self._client = genai.Client(api_key=settings.gemini_api_key)
-            except Exception as exc:  # pragma: no cover
-                logger.warning("Failed to initialize Gemini client, using fallback: %s", exc)
-                self._client = None
+    def configure(self, api_key: str, model: str | None = None) -> bool:
+        """Configure or update Gemini API key at runtime in memory only."""
+        if model and model.strip():
+            self.model_name = model.strip()
+        key = (api_key or "").strip()
+        if not key:
+            self._client = None
+            return False
+        try:
+            from google import genai  # type: ignore
+
+            self._client = genai.Client(api_key=key)
+            return True
+        except Exception as exc:  # pragma: no cover
+            logger.warning("Failed to initialize Gemini client, using fallback: %s", exc)
+            self._client = None
+            return False
 
     @property
     def is_live(self) -> bool:
@@ -33,7 +46,7 @@ class GeminiService:
             from google.genai import types  # type: ignore
 
             response = self._client.models.generate_content(
-                model=settings.gemini_model,
+                model=self.model_name,
                 contents=user_prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt,
@@ -57,7 +70,7 @@ class GeminiService:
             from google.genai import types  # type: ignore
 
             response = self._client.models.generate_content(
-                model=settings.gemini_model,
+                model=self.model_name,
                 contents=user_prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_prompt,
