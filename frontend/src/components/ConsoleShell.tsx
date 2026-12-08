@@ -1,0 +1,579 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Bell,
+  BookOpen,
+  CheckSquare,
+  Cpu,
+  Flame,
+  FlaskConical,
+  LayoutDashboard,
+  Menu,
+  RotateCcw,
+  ScrollText,
+  Search,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import { useAegis } from '../context/AegisContext';
+import { KNOWLEDGE_DOCS } from '../data/mockData';
+import { RoutePath } from '../types/aegis';
+
+interface ConsoleShellProps {
+  activeNav: RoutePath;
+  children: React.ReactNode;
+}
+
+export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children }) => {
+  const {
+    navigate,
+    incidents,
+    auditEvents,
+    notifications,
+    markAllNotificationsRead,
+    openIncidentsCount,
+    pendingApprovalsCount,
+    toasts,
+    dismissToast,
+    resetDemoData,
+  } = useAegis();
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
+  const profileRef = useRef<HTMLDivElement>(null);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        setSearchFocused(true);
+      } else if (e.key === 'Escape') {
+        setSearchFocused(false);
+        setNotifOpen(false);
+        setProfileOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const onClickOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
+        setProfileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    return () => document.removeEventListener('mousedown', onClickOutside);
+  }, []);
+
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return { incidents: [], docs: [], logs: [] };
+    return {
+      incidents: incidents
+        .filter(
+          (i) =>
+            i.id.toLowerCase().includes(q) ||
+            i.title.toLowerCase().includes(q) ||
+            i.service.toLowerCase().includes(q)
+        )
+        .slice(0, 4),
+      docs: KNOWLEDGE_DOCS.filter(
+        (d) =>
+          d.code.toLowerCase().includes(q) ||
+          d.title.toLowerCase().includes(q) ||
+          d.snippet.toLowerCase().includes(q)
+      ).slice(0, 3),
+      logs: auditEvents
+        .filter(
+          (ev) =>
+            ev.incidentId.toLowerCase().includes(q) ||
+            ev.details.toLowerCase().includes(q) ||
+            ev.actor.toLowerCase().includes(q)
+        )
+        .slice(0, 3),
+    };
+  }, [auditEvents, incidents, searchQuery]);
+
+  const navItems: Array<{
+    id: RoutePath;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+    badgeTone?: 'neutral' | 'warning';
+  }> = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    {
+      id: 'incidents',
+      label: 'Incidents',
+      icon: Flame,
+      badge: openIncidentsCount,
+      badgeTone: 'neutral',
+    },
+    {
+      id: 'approvals',
+      label: 'Approvals',
+      icon: CheckSquare,
+      badge: pendingApprovalsCount,
+      badgeTone: 'warning',
+    },
+    { id: 'audit-trail', label: 'Audit Trail', icon: ScrollText },
+    { id: 'knowledge-base', label: 'Knowledge Base', icon: BookOpen },
+    { id: 'agents', label: 'Agents', icon: Cpu },
+    { id: 'simulator', label: 'Simulator', icon: FlaskConical },
+    { id: 'evaluation', label: 'Evaluation', icon: BarChart3 },
+  ];
+
+  const isNavActive = (itemId: RoutePath) => {
+    if (itemId === 'incidents' && activeNav === 'incident-detail') return true;
+    return activeNav === itemId;
+  };
+
+  const handleNavClick = (id: RoutePath) => {
+    setMobileMenuOpen(false);
+    navigate(id);
+  };
+
+  return (
+    <div className="min-h-screen flex bg-background text-on-background">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/60 lg:hidden"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Left Sidebar (240px on desktop, collapsible drawer on mobile) */}
+      <aside
+        id="sidebar"
+        className={`${
+          mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40 flex' : 'hidden lg:flex'
+        } flex-col w-sidebar-width shrink-0 min-h-screen bg-surface border-r border-border`}
+      >
+        <div className="h-topbar-height px-gutter-lg flex items-center justify-between gap-gutter-sm border-b border-border">
+          <button
+            type="button"
+            onClick={() => handleNavClick('landing')}
+            className="flex items-center gap-gutter-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+          >
+            <div className="w-8 h-8 rounded bg-primary-container border border-primary/30 flex items-center justify-center text-primary shrink-0">
+              <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="font-title text-title-md text-on-surface leading-tight whitespace-nowrap">
+                AegisOps
+              </span>
+              <span className="font-label text-label-sm text-on-surface-muted leading-tight whitespace-nowrap">
+                Incident Console
+              </span>
+            </div>
+          </button>
+
+          {mobileMenuOpen && (
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Close navigation"
+              className="lg:hidden p-1 rounded text-on-surface-muted hover:text-on-surface"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        <nav
+          aria-label="Primary Navigation"
+          className="flex-1 px-gutter-md py-gutter-lg flex flex-col gap-gutter-xs"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = isNavActive(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavClick(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`w-full flex items-center justify-between gap-gutter-sm px-3 py-2 rounded text-left transition-colors duration-100 whitespace-nowrap ${
+                  active
+                    ? 'bg-primary-container border border-primary/30 text-primary'
+                    : 'border border-transparent text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated'
+                }`}
+              >
+                <span className="flex items-center gap-gutter-sm">
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="font-label text-label-lg">{item.label}</span>
+                </span>
+
+                {typeof item.badge === 'number' && (
+                  <span
+                    role="status"
+                    className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full border font-mono text-label-md tabular-nums ${
+                      item.badgeTone === 'warning'
+                        ? 'bg-warning-container border-warning/30 text-on-warning-container'
+                        : 'bg-surface border-border text-on-surface'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-gutter-md border-t border-border">
+          <button
+            type="button"
+            onClick={() => handleNavClick('agents')}
+            className="w-full p-3 rounded bg-background border border-border hover:border-primary/40 flex items-center gap-gutter-sm text-left transition-colors"
+          >
+            <span
+              role="status"
+              aria-label="6 agents online"
+              className="w-2 h-2 rounded-full bg-primary shrink-0"
+            />
+            <div className="flex flex-col min-w-0">
+              <span className="font-label text-label-md text-on-surface whitespace-nowrap">
+                6 / 6 Agents Active
+              </span>
+              <span className="font-mono text-mono-sm text-on-surface-muted truncate">
+                cluster: us-east-prod
+              </span>
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Shell */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Bar (64px) */}
+        <header className="h-topbar-height px-gutter-lg bg-surface border-b border-border flex items-center justify-between gap-gutter-md sticky top-0 z-30">
+          <div className="flex items-center gap-gutter-md flex-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Open navigation"
+              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated shrink-0"
+            >
+              <Menu className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <div className="relative flex-1 max-w-md">
+              <Search
+                className="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSearchFocused(true);
+                }}
+                placeholder="Search incidents, runbooks, or agent logs..."
+                aria-label="Global search"
+                className="w-full pl-9 pr-14 py-1.5 rounded bg-background border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+              />
+              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-sm bg-surface-elevated border border-border font-mono text-mono-sm text-on-surface-muted absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                ⌘K
+              </span>
+
+              {/* Global Search Popover */}
+              {searchFocused && searchQuery.trim().length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-2 rounded-md bg-surface border border-border shadow-xl z-50 p-2 flex flex-col gap-2 max-h-96 overflow-y-auto">
+                  {searchResults.incidents.length === 0 &&
+                  searchResults.docs.length === 0 &&
+                  searchResults.logs.length === 0 ? (
+                    <div className="px-3 py-4 text-center font-body text-body-sm text-on-surface-muted">
+                      No matching incidents, runbooks, or logs for "{searchQuery}"
+                    </div>
+                  ) : (
+                    <>
+                      {searchResults.incidents.length > 0 && (
+                        <div>
+                          <div className="px-2 py-1 font-label text-label-sm text-on-surface-muted uppercase tracking-wider">
+                            Incidents
+                          </div>
+                          {searchResults.incidents.map((inc) => (
+                            <button
+                              key={inc.id}
+                              type="button"
+                              onMouseDown={() => {
+                                setSearchQuery('');
+                                setSearchFocused(false);
+                                navigate('incident-detail', inc.id);
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded hover:bg-surface-elevated flex items-center justify-between gap-2"
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span className="font-mono text-mono-sm text-primary shrink-0">
+                                  {inc.id}
+                                </span>
+                                <span className="font-body text-body-sm text-on-surface truncate">
+                                  {inc.title}
+                                </span>
+                              </span>
+                              <span className="font-mono text-mono-sm text-on-surface-muted shrink-0">
+                                {inc.status}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {searchResults.docs.length > 0 && (
+                        <div>
+                          <div className="px-2 py-1 font-label text-label-sm text-on-surface-muted uppercase tracking-wider">
+                            Knowledge Base
+                          </div>
+                          {searchResults.docs.map((doc) => (
+                            <button
+                              key={doc.id}
+                              type="button"
+                              onMouseDown={() => {
+                                setSearchQuery('');
+                                setSearchFocused(false);
+                                navigate('knowledge-base');
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded hover:bg-surface-elevated flex items-center justify-between gap-2"
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span className="font-mono text-mono-sm text-primary shrink-0">
+                                  {doc.code}
+                                </span>
+                                <span className="font-body text-body-sm text-on-surface truncate">
+                                  {doc.title}
+                                </span>
+                              </span>
+                              <span className="font-label text-label-sm text-on-surface-muted shrink-0">
+                                {doc.badgeLabel}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {searchResults.logs.length > 0 && (
+                        <div>
+                          <div className="px-2 py-1 font-label text-label-sm text-on-surface-muted uppercase tracking-wider">
+                            Audit Events
+                          </div>
+                          {searchResults.logs.map((ev) => (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              onMouseDown={() => {
+                                setSearchQuery('');
+                                setSearchFocused(false);
+                                navigate('audit-trail');
+                              }}
+                              className="w-full text-left px-2.5 py-2 rounded hover:bg-surface-elevated flex items-center justify-between gap-2"
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <span className="font-mono text-mono-sm text-primary shrink-0">
+                                  {ev.incidentId}
+                                </span>
+                                <span className="font-body text-body-sm text-on-surface truncate">
+                                  {ev.details}
+                                </span>
+                              </span>
+                              <span className="font-mono text-mono-sm text-on-surface-muted shrink-0">
+                                {ev.actor}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-gutter-md shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('simulator')}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container border border-warning/30 text-on-warning-container hover:border-warning/60 transition-colors whitespace-nowrap shrink-0"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true" />
+              <span className="font-label text-label-md">Simulated Environment</span>
+            </button>
+
+            {/* Notifications Dropdown */}
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => setNotifOpen((v) => !v)}
+                aria-label="Notifications"
+                className="relative inline-flex items-center justify-center w-9 h-9 rounded border border-border bg-transparent hover:bg-surface-elevated text-on-surface-muted hover:text-on-surface transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Bell className="w-4 h-4" aria-hidden="true" />
+                {unreadCount > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-critical absolute top-1.5 right-1.5" aria-hidden="true" />
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 rounded-md bg-surface border border-border shadow-xl z-50 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+                    <span className="font-label text-label-lg text-on-surface">Notifications</span>
+                    <button
+                      type="button"
+                      onClick={markAllNotificationsRead}
+                      className="font-label text-label-md text-primary hover:text-primary-hover"
+                    >
+                      Mark all read
+                    </button>
+                  </div>
+                  <div className="divide-y divide-border max-h-72 overflow-y-auto">
+                    {notifications.map((n) => (
+                      <button
+                        key={n.id}
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          navigate('incident-detail', n.incidentId);
+                        }}
+                        className="w-full text-left px-4 py-3 hover:bg-surface-elevated flex flex-col gap-1 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-mono-sm text-primary">{n.incidentId}</span>
+                          <span className="font-mono text-mono-sm text-on-surface-muted">{n.time}</span>
+                        </div>
+                        <p className={`font-body text-body-sm ${n.read ? 'text-on-surface-muted' : 'text-on-surface'}`}>
+                          {n.title}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Operator Profile Menu */}
+            <div className="relative" ref={profileRef}>
+              <button
+                type="button"
+                onClick={() => setProfileOpen((v) => !v)}
+                aria-label="Operator profile: Alex Kim"
+                className="inline-flex items-center gap-gutter-sm pl-1 pr-2 py-1 rounded-full border border-border bg-background hover:bg-surface-elevated transition-colors duration-100 whitespace-nowrap shrink-0"
+              >
+                <span className="w-7 h-7 rounded-full bg-primary-container border border-primary/30 text-primary flex items-center justify-center font-label text-label-md font-semibold">
+                  AK
+                </span>
+                <span className="hidden md:inline font-label text-label-md text-on-surface">
+                  Alex Kim
+                </span>
+              </button>
+
+              {profileOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-md bg-surface border border-border shadow-xl z-50 p-1.5 flex flex-col gap-1">
+                  <div className="px-3 py-2 border-b border-border">
+                    <div className="font-label text-label-lg text-on-surface">Alex Kim</div>
+                    <div className="font-mono text-mono-sm text-on-surface-muted">Principal SRE · On-call</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      navigate('landing');
+                    }}
+                    className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-on-surface"
+                  >
+                    Product Overview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      resetDemoData();
+                    }}
+                    className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-warning flex items-center gap-2"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Reset Demo Data
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Page Content */}
+        <main className="flex-1 p-gutter-lg max-w-[1440px] w-full mx-auto flex flex-col gap-gutter-lg">
+          {children}
+        </main>
+      </div>
+
+      {/* Live Toast Notifications */}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
+        >
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`pointer-events-auto rounded-md bg-surface border p-3.5 shadow-xl flex items-start justify-between gap-3 ${
+                toast.tone === 'critical'
+                  ? 'border-critical/50'
+                  : toast.tone === 'warning'
+                  ? 'border-warning/50'
+                  : 'border-primary/50'
+              }`}
+            >
+              <div className="flex flex-col gap-0.5 min-w-0">
+                <span
+                  className={`font-label text-label-lg ${
+                    toast.tone === 'critical'
+                      ? 'text-critical'
+                      : toast.tone === 'warning'
+                      ? 'text-warning'
+                      : 'text-primary'
+                  }`}
+                >
+                  {toast.title}
+                </span>
+                {toast.description && (
+                  <span className="font-body text-body-sm text-on-surface-muted">
+                    {toast.description}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                aria-label="Dismiss notification"
+                className="text-on-surface-muted hover:text-on-surface p-0.5 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

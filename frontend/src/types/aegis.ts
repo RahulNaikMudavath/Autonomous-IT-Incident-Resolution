@@ -1,0 +1,237 @@
+export type Severity = 'Low' | 'Medium' | 'High' | 'Critical';
+
+export type IncidentStatus =
+  | 'Investigating'
+  | 'Awaiting Approval'
+  | 'Resolved'
+  | 'Rolled Back'
+  | 'Escalated';
+
+export type AgentRoleId =
+  | 'orchestrator'
+  | 'triage'
+  | 'investigation'
+  | 'planner'
+  | 'executor'
+  | 'validation';
+
+export type RiskTier = 'Low' | 'Medium' | 'High';
+
+export type RoutePath =
+  | 'landing'
+  | 'dashboard'
+  | 'incidents'
+  | 'incident-detail'
+  | 'approvals'
+  | 'audit-trail'
+  | 'knowledge-base'
+  | 'agents'
+  | 'simulator'
+  | 'evaluation';
+
+export interface PipelineStep {
+  id: AgentRoleId;
+  label: string;
+  status: 'Completed' | 'Awaiting Approval' | 'In Progress' | 'Pending' | 'Failed';
+}
+
+export interface TimelineEntry {
+  id: string;
+  agent: string;
+  timestamp: string;
+  summary: string;
+  toolName: string;
+  toolCall: string;
+  status?: 'ok' | 'warning' | 'critical';
+}
+
+export interface EvidenceLogLine {
+  timestamp: string;
+  source: string;
+  level: 'INFO' | 'WARN' | 'ERROR';
+  message: string;
+}
+
+export interface EvidenceMetricCard {
+  label: string;
+  value: string;
+  sublabel: string;
+  tone?: 'normal' | 'warning' | 'critical' | 'primary';
+}
+
+export interface RelatedTicket {
+  id: string;
+  title: string;
+  status: IncidentStatus;
+}
+
+export interface RunbookExcerpt {
+  id: string;
+  title: string;
+  matchRate: string;
+  summary: string;
+}
+
+export interface RootCauseHypothesis {
+  label: string;
+  confidence: number;
+  tone: 'primary' | 'warning' | 'muted';
+}
+
+export interface RemediationStep {
+  stepNumber: number;
+  title: string;
+  risk: RiskTier;
+  tool: string;
+  policyNote: string;
+  rollback: string;
+  requiresApproval?: boolean;
+  executed?: boolean;
+}
+
+export interface ValidationMetricPair {
+  label: string;
+  before: string;
+  beforeTone: 'critical' | 'warning';
+  after: string;
+}
+
+export interface Incident {
+  id: string;
+  title: string;
+  service: string;
+  serviceDetail: string;
+  severity: Severity;
+  status: IncidentStatus;
+  assignedAgent: string;
+  assignedAgentId: AgentRoleId;
+  agentShortId: string;
+  ttr: string;
+  openedRelative: string;
+  openedUtc: string;
+  openedTimestamp: string;
+  needsApproval?: boolean;
+  dateBucket: '24h' | '7d' | '30d';
+  pipeline: PipelineStep[];
+  timeline: TimelineEntry[];
+  logs: EvidenceLogLine[];
+  metrics: EvidenceMetricCard[];
+  relatedTickets: RelatedTicket[];
+  runbookExcerpt: RunbookExcerpt;
+  hypotheses: RootCauseHypothesis[];
+  remediationPlan: RemediationStep[];
+  approvalGate?: {
+    stepNumber: number;
+    title: string;
+    risk: RiskTier;
+    description: string;
+  };
+  validation: {
+    verified: boolean;
+    note: string;
+    pairs: ValidationMetricPair[];
+  };
+}
+
+export interface ApprovalRequest {
+  id: string;
+  incidentId: string;
+  risk: 'High' | 'Medium';
+  agentId: string;
+  requestedAgo: string;
+  title: string;
+  summary: string;
+  expectedImpact: string;
+  rollbackPlan: string;
+  rollbackCode?: string;
+}
+
+export type AuditEventType = 'Evidence' | 'Decision' | 'Tool Call' | 'Approval' | 'Outcome';
+export type AuditResult = 'Success' | 'Blocked' | 'Failed';
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  incidentId: string;
+  agent: string;
+  agentKey: AgentRoleId;
+  eventType: AuditEventType;
+  risk: RiskTier;
+  details: string;
+  actor: string;
+  result: AuditResult;
+  dateBucket: '24h' | '7d' | '30d';
+  payload: Record<string, unknown>;
+}
+
+export type KnowledgeCategory = 'Runbooks' | 'Historical Tickets' | 'System Docs';
+
+export interface KnowledgeStep {
+  stepNumber: number;
+  title: string;
+  risk: RiskTier;
+  commands: string;
+}
+
+export interface KnowledgeDoc {
+  id: string;
+  code: string;
+  category: KnowledgeCategory;
+  badgeLabel: 'Runbook' | 'Historical Ticket' | 'System Doc';
+  title: string;
+  snippet: string;
+  updatedAt: string;
+  usedInCount: number;
+  matchPct: number;
+  owner: string;
+  verified: boolean;
+  steps: KnowledgeStep[];
+}
+
+export interface AgentInfo {
+  id: AgentRoleId;
+  name: string;
+  status: 'Healthy' | 'Working' | 'Idle';
+  description: string;
+  permissionScope: 'Planning only' | 'Read-only' | 'Policy-gated execution';
+  tools: string[];
+  tasks: number;
+  successRate: string;
+  latency: string;
+  logs: Array<{
+    time: string;
+    level: 'INFO' | 'WARN' | 'ROLLBACK';
+    text: string;
+  }>;
+}
+
+export interface SimulatorScenario {
+  id: string;
+  name: string;
+  description: string;
+  defaultService: string;
+  defaultSeverity: Severity;
+  cardRiskBadge: RiskTier;
+  icon: 'hard-drive' | 'alert-octagon' | 'cpu' | 'activity' | 'lock' | 'git-branch';
+  metricTitle: string;
+  metricUnit: string;
+  peakLabel: string;
+  postFixLabel: string;
+  approvalActionLabel: string;
+  rootCause: string;
+  confidence: number;
+  spikePoints: string;
+  recoveryPoints: string;
+  peakCoord: { x: number; y: number };
+  recoveryCoord: { x: number; y: number };
+  yLabels: [string, string, string, string];
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  incidentId: string;
+  time: string;
+  tone: 'warning' | 'critical' | 'primary';
+  read: boolean;
+}

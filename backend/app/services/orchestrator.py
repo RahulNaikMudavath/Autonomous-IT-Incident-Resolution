@@ -279,13 +279,14 @@ class MultiAgentOrchestrator:
         target_service: str | None = None,
         severity: str | None = None,
         require_human_approval: bool = True,
-        prefix: str = "SIM",
+        prefix: str = "INC",
         actor: str = "Alex Kim",
+        incident_id_override: str | None = None,
     ) -> dict[str, Any]:
         preset = SCENARIO_PRESETS.get(scenario_key, SCENARIO_PRESETS["disk-full"])
         service = target_service or preset["default_service"]
         sev = severity or preset["default_severity"]
-        inc_id = self._next_incident_id(prefix)
+        inc_id = incident_id_override or self._next_incident_id(prefix)
         opened_at = utc_iso()
 
         # Step 1 & 2: Orchestrator + Triage & Correlation

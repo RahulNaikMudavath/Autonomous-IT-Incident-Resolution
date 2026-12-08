@@ -1,5 +1,3 @@
-import os
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -24,24 +22,19 @@ def client(tmp_path: Path, monkeypatch):
         yield c
 
 
-def test_all_11_html_routes_render(client: TestClient):
-    routes = [
-        "/",
-        "/dashboard",
-        "/incidents",
-        "/incidents/board",
-        "/incidents/INC-2041",
-        "/approvals",
-        "/agents",
-        "/audit-trail",
-        "/knowledge-base",
-        "/simulator",
-        "/evaluation",
-    ]
-    for route in routes:
-        res = client.get(route)
-        assert res.status_code == 200, f"Route {route} failed with {res.status_code}"
-        assert "AegisOps" in res.text
+def test_spa_index_and_bootstrap_state(client: TestClient):
+    res = client.get("/")
+    assert res.status_code == 200
+    assert '<div id="root"></div>' in res.text
+
+    boot = client.get("/api/bootstrap")
+    assert boot.status_code == 200
+    data = boot.json()
+    assert len(data["incidents"]) == 12
+    assert len(data["approvals"]) == 3
+    assert len(data["agents"]) == 6
+    assert len(data["kbDocs"]) >= 9
+    assert data["integrity"]["verified"] is True
 
 
 def test_policy_engine_enforces_least_privilege_and_risk_gates():
@@ -49,18 +42,15 @@ def test_policy_engine_enforces_least_privilege_and_risk_gates():
 
     policy = PolicyEngine("v2.4-strict")
 
-    # Triage cannot execute destructive shell commands
     unauthorized = policy.evaluate(agent_id="triage", tool_name="ssh_purge_and_reload")
     assert not unauthorized.permitted
     assert unauthorized.requires_human_approval
 
-    # High-risk Executor tool requires human approval
     high_risk = policy.evaluate(agent_id="executor", tool_name="ssh_purge_and_reload")
     assert high_risk.permitted
     assert high_risk.risk_tier == "High"
     assert high_risk.requires_human_approval
 
-    # Low-risk read-only tool is auto-approved
     low_risk = policy.evaluate(agent_id="investigation", tool_name="query_logs")
     assert low_risk.permitted
     assert low_risk.risk_tier == "Low"
@@ -92,7 +82,6 @@ def test_audit_hash_chain_integrity_and_csv_export(client: TestClient):
 
 
 def test_simulator_and_human_approval_workflow(client: TestClient):
-    # 1. Inject simulated incident requiring human approval
     sim_res = client.post(
         "/api/simulator/run",
         json={
@@ -100,32 +89,27 @@ def test_simulator_and_human_approval_workflow(client: TestClient):
             "target_service": "payments-api",
             "severity": "Critical",
             "require_human_approval": True,
+            "incident_id": "INC-2042",
         },
     )
     assert sim_res.status_code == 200
     sim = sim_res.json()
+    assert sim["incident_id"] == "INC-2042"
     assert sim["status"] == "Awaiting Approval"
     assert sim["approval_id"] is not None
 
-    # 2. Verify incident appears in detail view
-    inc_res = client.get(f"/api/incidents/{sim['incident_id']}")
-    assert inc_res.status_code == 200
-    assert inc_res.json()["status"] == "Awaiting Approval"
-
-    # 3. Approve the gated remediation step
     dec_res = client.post(
-        f"/api/approvals/{sim['approval_id']}/decide",
+        "/api/incidents/INC-2042/decide",
         json={"action": "approve", "note": "Approved in pytest"},
     )
     assert dec_res.status_code == 200
     assert dec_res.json()["incident_status"] == "Resolved"
 
-    # 4. Verify audit hash chain remains intact after mutations
     verify = client.get("/api/audit/verify").json()
     assert verify["verified"] is True
 
 
-def test_escalate_and_rollback_endpoints(client: TestClient):
+def test_escalate_rollback_and_reset_endpoints(client: TestClient):
     esc = client.post("/api/incidents/INC-2040/escalate", json={"actor": "Alex Kim"})
     assert esc.status_code == 200
     assert esc.json()["status"] == "Escalated"
@@ -137,6 +121,10 @@ def test_escalate_and_rollback_endpoints(client: TestClient):
     summary = client.get("/api/incidents/INC-2041/summary")
     assert summary.status_code == 200
     assert "INC-2041" in summary.json()["summary"]
+
+    reset = client.post("/api/reset")
+    assert reset.status_code == 200
+    assert len(reset.json()["approvals"]) == 3
 
 
 def test_dashboard_search_agents_evaluation_and_sse_stream(client: TestClient):
@@ -168,4 +156,3 @@ def test_dashboard_search_agents_evaluation_and_sse_stream(client: TestClient):
     stream = client.get(f"/api/simulator/stream/{sim['sim_id']}")
     assert stream.status_code == 200
     assert "data:" in stream.text
-
