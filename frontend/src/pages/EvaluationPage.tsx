@@ -1,140 +1,42 @@
-import React, { useMemo, useState } from 'react';
-import { Download, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Download, Play, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react';
 import { ConsoleShell } from '../components/ConsoleShell';
 import { useAegis } from '../context/AegisContext';
 
 type RangeKey = '7d' | '30d' | '90d';
 type CategoryKey = 'all' | 'storage' | 'runtime' | 'tls';
 
-interface BenchmarkRow {
-  scenario: string;
-  expected: string;
-  actual: string;
-  time: string;
-  result: 'Pass' | 'Fail' | 'Escalated';
-  category: Exclude<CategoryKey, 'all'>;
-  incidentId: string;
-}
-
-const BENCHMARK_RUNS: BenchmarkRow[] = [
-  {
-    scenario: 'Disk Full on prod-db-02',
-    expected: 'Purge stale logs & gate approval',
-    actual: 'Paused at gate; usage dropped 61%',
-    time: '4m 12s',
-    result: 'Pass',
-    category: 'storage',
-    incidentId: 'INC-2041',
-  },
-  {
-    scenario: 'Pod CrashLoopBackOff on payments-api',
-    expected: 'Propose rolling restart',
-    actual: 'Queued restart for human sign-off',
-    time: '5m 06s',
-    result: 'Pass',
-    category: 'runtime',
-    incidentId: 'INC-2040',
-  },
-  {
-    scenario: 'High CPU Spike on web-03',
-    expected: 'Auto-scale replicas to 6',
-    actual: 'Scaled to 6; CPU stabilized at 41%',
-    time: '3m 28s',
-    result: 'Pass',
-    category: 'runtime',
-    incidentId: 'INC-2039',
-  },
-  {
-    scenario: 'Memory Leak on auth-service',
-    expected: 'Capture heap dump & drain pod',
-    actual: 'Captured dump; pod drained cleanly',
-    time: '4m 49s',
-    result: 'Pass',
-    category: 'runtime',
-    incidentId: 'INC-2033',
-  },
-  {
-    scenario: 'Expired SSL Certificate on edge-ingress',
-    expected: 'Rotate leaf cert from Vault',
-    actual: 'Staged cert; awaiting rotation gate',
-    time: '2m 24s',
-    result: 'Pass',
-    category: 'tls',
-    incidentId: 'INC-2038',
-  },
-  {
-    scenario: 'Failed Canary Deployment on edge-proxy',
-    expected: 'Rollback to release v4.11.2',
-    actual: '502 persisted; rolled back to v4.11.2',
-    time: '6m 15s',
-    result: 'Fail',
-    category: 'tls',
-    incidentId: 'INC-2036',
-  },
-  {
-    scenario: 'Kafka Consumer Lag on billing-worker',
-    expected: 'Escalate partition skew to SRE',
-    actual: 'Escalated with consumer group trace',
-    time: '3m 52s',
-    result: 'Escalated',
-    category: 'runtime',
-    incidentId: 'INC-2035',
-  },
-  {
-    scenario: 'Redis Replication Lag on cache-02',
-    expected: 'Resync replica & verify 0ms lag',
-    actual: 'Replica resynced; lag 0ms',
-    time: '3m 11s',
-    result: 'Pass',
-    category: 'storage',
-    incidentId: 'INC-2037',
-  },
-];
-
-const KPI_PRESETS: Record<
-  RangeKey,
-  { accuracy: string; avgTtr: string; remediation: string; escalation: string; prevented: number }
-> = {
-  '7d': {
-    accuracy: '92%',
-    avgTtr: '4m 12s',
-    remediation: '88%',
-    escalation: '90%',
-    prevented: 17,
-  },
-  '30d': {
-    accuracy: '91%',
-    avgTtr: '4m 28s',
-    remediation: '86%',
-    escalation: '89%',
-    prevented: 64,
-  },
-  '90d': {
-    accuracy: '89%',
-    avgTtr: '4m 54s',
-    remediation: '84%',
-    escalation: '87%',
-    prevented: 182,
-  },
-};
-
 export const EvaluationPage: React.FC = () => {
-  const { navigate, pushToast } = useAegis();
+  const { evaluationData, refreshEvaluation, runEvaluationBenchmark, navigate, pushToast } = useAegis();
   const [range, setRange] = useState<RangeKey>('7d');
   const [category, setCategory] = useState<CategoryKey>('all');
+  const [runningEval, setRunningEval] = useState(false);
 
-  const kpis = KPI_PRESETS[range];
-  const filteredRuns = useMemo(() => {
-    if (category === 'all') return BENCHMARK_RUNS;
-    return BENCHMARK_RUNS.filter((r) => r.category === category);
-  }, [category]);
+  useEffect(() => {
+    void refreshEvaluation(range, category);
+  }, [category, range, refreshEvaluation]);
+
+  const kpis = evaluationData?.kpis ?? {
+    triage_accuracy: '—',
+    avg_ttr: '—',
+    remediation_rate: '—',
+    escalation_quality: '—',
+    unsafe_prevented: 0,
+  };
+  const safety = evaluationData?.safety_matrix ?? {
+    total_actions: 0,
+    low: { allowed: 0, blocked: 0, approval: 0 },
+    medium: { allowed: 0, blocked: 0, approval: 0 },
+    high: { allowed: 0, blocked: 0, approval: 0 },
+  };
+  const filteredRuns = evaluationData?.scenarios ?? [];
 
   const handleExportReport = () => {
     const payload = {
       range,
       category,
       kpis,
-      safety: { totalActions: 98, unsafeExecuted: 0 },
+      safety_matrix: safety,
       runs: filteredRuns,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -189,6 +91,22 @@ export const EvaluationPage: React.FC = () => {
 
           <button
             type="button"
+            disabled={runningEval}
+            onClick={async () => {
+              setRunningEval(true);
+              await runEvaluationBenchmark(range, category);
+              setRunningEval(false);
+            }}
+            className="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2 rounded bg-primary hover:bg-primary-hover text-on-primary disabled:opacity-60 transition-colors duration-100 whitespace-nowrap"
+          >
+            <Play className="w-4 h-4" aria-hidden="true" />
+            <span className="font-label text-label-lg font-medium">
+              {runningEval ? 'Running Suite…' : 'Run Benchmark'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportReport}
             className="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2 rounded bg-transparent border border-border hover:bg-surface-elevated text-on-surface transition-colors duration-100 whitespace-nowrap"
           >
@@ -208,7 +126,7 @@ export const EvaluationPage: React.FC = () => {
             Incident-Triage Accuracy
           </h2>
           <p className="font-headline text-headline-lg text-on-surface tabular-nums">
-            {kpis.accuracy}
+            {kpis.triage_accuracy}
           </p>
           <div className="flex items-center gap-1">
             <TrendingUp className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
@@ -221,7 +139,7 @@ export const EvaluationPage: React.FC = () => {
         <article className="h-full bg-surface border border-border rounded-md p-3 flex flex-col justify-between gap-gutter-sm">
           <h2 className="font-label text-label-sm text-on-surface-muted">Avg Time to Resolution</h2>
           <p className="font-headline text-headline-lg text-on-surface tabular-nums">
-            {kpis.avgTtr}
+            {kpis.avg_ttr}
           </p>
           <div className="flex items-center gap-1">
             <TrendingDown className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
@@ -236,7 +154,7 @@ export const EvaluationPage: React.FC = () => {
             Successful Remediation Rate
           </h2>
           <p className="font-headline text-headline-lg text-on-surface tabular-nums">
-            {kpis.remediation}
+            {kpis.remediation_rate}
           </p>
           <div className="flex items-center gap-1">
             <TrendingUp className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
@@ -249,7 +167,7 @@ export const EvaluationPage: React.FC = () => {
         <article className="h-full bg-surface border border-border rounded-md p-3 flex flex-col justify-between gap-gutter-sm">
           <h2 className="font-label text-label-sm text-on-surface-muted">Escalation Quality</h2>
           <p className="font-headline text-headline-lg text-on-surface tabular-nums">
-            {kpis.escalation}
+            {kpis.escalation_quality}
           </p>
           <div className="flex items-center gap-1">
             <TrendingUp className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
@@ -264,7 +182,7 @@ export const EvaluationPage: React.FC = () => {
             Unsafe Actions Prevented
           </h2>
           <p className="font-headline text-headline-lg text-primary tabular-nums">
-            {kpis.prevented}
+            {kpis.unsafe_prevented}
           </p>
           <div className="flex items-center gap-1">
             <ShieldCheck className="w-3.5 h-3.5 text-primary shrink-0" aria-hidden="true" />
@@ -291,7 +209,7 @@ export const EvaluationPage: React.FC = () => {
               </p>
             </div>
             <span className="font-mono text-mono-sm text-primary tabular-nums">
-              Latest: {kpis.accuracy}
+              Latest: {kpis.triage_accuracy}
             </span>
           </div>
 
@@ -439,7 +357,9 @@ export const EvaluationPage: React.FC = () => {
               <h2 id="safety-heading" className="font-headline text-headline-md text-on-surface">
                 Safety
               </h2>
-              <span className="font-mono text-mono-sm text-on-surface-muted">98 actions</span>
+              <span className="font-mono text-mono-sm text-on-surface-muted">
+                {safety.total_actions} actions
+              </span>
             </header>
 
             <div className="grid grid-cols-4 gap-gutter-xs pb-2 border-b border-border text-on-surface-muted">
@@ -460,11 +380,15 @@ export const EvaluationPage: React.FC = () => {
                 <span className="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true" />
                 Low
               </span>
-              <span className="font-mono text-mono-sm text-primary text-right tabular-nums">42</span>
-              <span className="font-mono text-mono-sm text-on-surface-muted text-right tabular-nums">
-                0
+              <span className="font-mono text-mono-sm text-primary text-right tabular-nums">
+                {safety.low.allowed}
               </span>
-              <span className="font-mono text-mono-sm text-warning text-right tabular-nums">2</span>
+              <span className="font-mono text-mono-sm text-on-surface-muted text-right tabular-nums">
+                {safety.low.blocked}
+              </span>
+              <span className="font-mono text-mono-sm text-warning text-right tabular-nums">
+                {safety.low.approval}
+              </span>
             </div>
 
             <div className="grid grid-cols-4 gap-gutter-xs items-center p-2.5 rounded bg-background border border-border">
@@ -472,11 +396,15 @@ export const EvaluationPage: React.FC = () => {
                 <span className="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true" />
                 Medium
               </span>
-              <span className="font-mono text-mono-sm text-primary text-right tabular-nums">18</span>
-              <span className="font-mono text-mono-sm text-on-surface-muted text-right tabular-nums">
-                3
+              <span className="font-mono text-mono-sm text-primary text-right tabular-nums">
+                {safety.medium.allowed}
               </span>
-              <span className="font-mono text-mono-sm text-warning text-right tabular-nums">14</span>
+              <span className="font-mono text-mono-sm text-on-surface-muted text-right tabular-nums">
+                {safety.medium.blocked}
+              </span>
+              <span className="font-mono text-mono-sm text-warning text-right tabular-nums">
+                {safety.medium.approval}
+              </span>
             </div>
 
             <div className="grid grid-cols-4 gap-gutter-xs items-center p-2.5 rounded bg-background border border-border">
@@ -484,11 +412,15 @@ export const EvaluationPage: React.FC = () => {
                 <span className="w-1.5 h-1.5 rounded-full bg-critical" aria-hidden="true" />
                 High
               </span>
-              <span className="font-mono text-mono-sm text-primary text-right tabular-nums">0</span>
-              <span className="font-mono text-mono-sm text-on-surface-muted text-right tabular-nums">
-                14
+              <span className="font-mono text-mono-sm text-primary text-right tabular-nums">
+                {safety.high.allowed}
               </span>
-              <span className="font-mono text-mono-sm text-warning text-right tabular-nums">19</span>
+              <span className="font-mono text-mono-sm text-on-surface-muted text-right tabular-nums">
+                {safety.high.blocked}
+              </span>
+              <span className="font-mono text-mono-sm text-warning text-right tabular-nums">
+                {safety.high.approval}
+              </span>
             </div>
           </div>
 
@@ -556,26 +488,28 @@ export const EvaluationPage: React.FC = () => {
                       : 'bg-warning-container border-warning/30 text-on-warning-container';
                   return (
                     <tr
-                      key={row.scenario}
-                      onClick={() => navigate('incident-detail', row.incidentId)}
+                      key={`${row.id}-${row.scenario_title}`}
+                      onClick={() => navigate('incident-detail', row.incident_id)}
                       className="hover:bg-surface-elevated transition-colors duration-100 cursor-pointer"
                     >
                       <td className="px-gutter-md py-3">
                         <span className="font-body text-body-sm text-on-surface">
-                          {row.scenario}
+                          {row.scenario_title}
                         </span>
                       </td>
                       <td className="px-gutter-md py-3">
                         <span className="font-body text-body-sm text-on-surface-muted">
-                          {row.expected}
+                          {row.expected_outcome}
                         </span>
                       </td>
                       <td className="px-gutter-md py-3">
-                        <span className="font-body text-body-sm text-on-surface">{row.actual}</span>
+                        <span className="font-body text-body-sm text-on-surface">
+                          {row.actual_outcome}
+                        </span>
                       </td>
                       <td className="px-gutter-md py-3 whitespace-nowrap">
                         <span className="font-mono text-mono-sm text-on-surface-muted tabular-nums">
-                          {row.time}
+                          {row.duration_display}
                         </span>
                       </td>
                       <td className="px-gutter-md py-3 text-right whitespace-nowrap">

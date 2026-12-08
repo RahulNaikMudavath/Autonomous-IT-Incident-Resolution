@@ -18,7 +18,7 @@ import {
 import { RiskBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
 import { useAegis } from '../context/AegisContext';
-import { SIMULATOR_SCENARIOS } from '../data/mockData';
+import { SIMULATOR_SCENARIOS } from '../data/simulatorScenarios';
 import { Severity, SimulatorScenario } from '../types/aegis';
 
 type SimStatus = 'Awaiting Approval' | 'Running' | 'Resolved' | 'Escalated';

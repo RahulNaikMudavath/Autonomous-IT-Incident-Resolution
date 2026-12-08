@@ -1,12 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Copy, Search } from 'lucide-react';
 import { RiskBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
 import { useAegis } from '../context/AegisContext';
-import { KNOWLEDGE_DOCS } from '../data/mockData';
-import { KnowledgeCategory } from '../types/aegis';
+import { KnowledgeCategory, KnowledgeDoc } from '../types/aegis';
 
 type TabFilter = 'All' | KnowledgeCategory;
+
+const BACKEND_CAT_MAP: Record<string, KnowledgeCategory> = {
+  Runbook: 'Runbooks',
+  'Historical Ticket': 'Historical Tickets',
+  'System Doc': 'System Docs',
+};
 
 function highlightSnippet(text: string, query: string): React.ReactNode {
   const tokens = Array.from(
@@ -38,33 +43,70 @@ function highlightSnippet(text: string, query: string): React.ReactNode {
 }
 
 export const KnowledgeBasePage: React.FC = () => {
-  const { kbDocs, pushToast } = useAegis();
+  const { kbDocs, geminiLive, pushToast } = useAegis();
   const [query, setQuery] = useState('logrotate disk prod-db');
   const [activeTab, setActiveTab] = useState<TabFilter>('All');
-  const [selectedId, setSelectedId] = useState<string>(kbDocs[0]?.id || KNOWLEDGE_DOCS[0].id);
+  const [selectedId, setSelectedId] = useState<string>('RB-104');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [liveResults, setLiveResults] = useState<KnowledgeDoc[] | null>(null);
+  const [ragMode, setRagMode] = useState<string>('RAG BM25');
 
-  const filteredDocs = useMemo(() => {
-    const source = kbDocs.length > 0 ? kbDocs : KNOWLEDGE_DOCS;
-    const qTokens = query
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: query, category: activeTab });
+        const res = await fetch(`/api/kb?${params.toString()}`, { signal: controller.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.items)) {
+          const mapped: KnowledgeDoc[] = data.items.map((item: Record<string, any>) => ({
+            id: item.doc_id,
+            code: item.doc_id,
+            category: BACKEND_CAT_MAP[item.category] || 'Runbooks',
+            badgeLabel: item.category,
+            title: item.title,
+            snippet: item.summary,
+            updatedAt: item.updated_at,
+            usedInCount: item.used_in_count,
+            matchPct: item.match_pct ?? 85,
+            owner: item.owner,
+            verified: true,
+            steps: Array.isArray(item.steps)
+              ? item.steps.map((s: Record<string, any>, idx: number) => ({
+                  stepNumber: s.order ?? idx + 1,
+                  title: s.title ?? '',
+                  risk: s.risk ?? 'Low',
+                  commands: s.commands ?? '',
+                }))
+              : [],
+          }));
+          setLiveResults(mapped);
+          if (data.mode) setRagMode(data.mode === 'hybrid-gemini' ? 'Gemini RAG' : 'Local RAG');
+        }
+      } catch {
+        // Fallback smoothly to context kbDocs
+      }
+    }, 150);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [activeTab, query]);
 
-    return source.filter((doc) => {
-      if (activeTab !== 'All' && doc.category !== activeTab) return false;
-      if (qTokens.length === 0) return true;
-      const haystack = `${doc.code} ${doc.title} ${doc.snippet} ${doc.owner}`.toLowerCase();
-      return qTokens.some((tok) => haystack.includes(tok));
-    });
-  }, [activeTab, kbDocs, query]);
+  const filteredDocs = liveResults ?? kbDocs;
 
   const selectedDoc =
     filteredDocs.find((d) => d.id === selectedId) ||
     filteredDocs[0] ||
     kbDocs[0] ||
-    KNOWLEDGE_DOCS[0];
+    null;
+
+  const topMatchPct = filteredDocs.length > 0 ? filteredDocs[0].matchPct : 0;
+  const avgMatchPct =
+    filteredDocs.length > 0
+      ? Math.round((filteredDocs.reduce((acc, d) => acc + d.matchPct, 0) / filteredDocs.length) * 10) / 10
+      : 0;
 
   const handleCopyCommand = async (key: string, command: string) => {
     try {
@@ -153,7 +195,7 @@ export const KnowledgeBasePage: React.FC = () => {
               Retrieval Quality
             </h2>
             <span className="px-2 py-0.5 rounded-full bg-primary-container border border-primary/30 text-primary font-mono text-mono-sm">
-              RAG v3
+              {geminiLive ? 'Gemini RAG' : ragMode}
             </span>
           </div>
 
@@ -162,20 +204,22 @@ export const KnowledgeBasePage: React.FC = () => {
               <span className="font-label text-label-md text-on-surface-muted whitespace-nowrap">
                 Top-k Relevance
               </span>
-              <p className="font-headline text-headline-lg text-primary tabular-nums mt-1">94.8%</p>
+              <p className="font-headline text-headline-lg text-primary tabular-nums mt-1">
+                {topMatchPct > 0 ? `${topMatchPct}%` : '—'}
+              </p>
             </div>
             <div className="p-2.5 rounded bg-background border border-border">
               <span className="font-label text-label-md text-on-surface-muted whitespace-nowrap">
-                Grounded Rate
+                Mean Match Score
               </span>
               <p className="font-headline text-headline-lg text-on-surface tabular-nums mt-1">
-                98.2%
+                {avgMatchPct > 0 ? `${avgMatchPct}%` : '—'}
               </p>
             </div>
           </div>
 
           <p className="font-label text-label-md text-on-surface-muted">
-            1,420 indexed docs • Synced 3m ago
+            {kbDocs.length} indexed docs • {filteredDocs.length} matching query
           </p>
         </aside>
       </section>
@@ -202,7 +246,7 @@ export const KnowledgeBasePage: React.FC = () => {
             </div>
           ) : (
             filteredDocs.map((doc) => {
-              const isSelected = selectedDoc.id === doc.id;
+              const isSelected = selectedDoc?.id === doc.id;
               return (
                 <button
                   key={doc.id}
@@ -254,89 +298,97 @@ export const KnowledgeBasePage: React.FC = () => {
           aria-label="Runbook Preview"
           className="lg:col-span-7 bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-lg"
         >
-          <header className="flex flex-wrap items-start justify-between gap-gutter-md border-b border-border pb-gutter-md">
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-gutter-sm">
-                <span className="font-mono text-mono-sm text-primary bg-primary-container px-2 py-0.5 rounded-sm border border-primary/30">
-                  {selectedDoc.code}
+          {!selectedDoc ? (
+            <p className="font-body text-body-md text-on-surface-muted">
+              Select a document to inspect runbook steps.
+            </p>
+          ) : (
+            <>
+              <header className="flex flex-wrap items-start justify-between gap-gutter-md border-b border-border pb-gutter-md">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-gutter-sm">
+                    <span className="font-mono text-mono-sm text-primary bg-primary-container px-2 py-0.5 rounded-sm border border-primary/30">
+                      {selectedDoc.code}
+                    </span>
+                    <span className="font-label text-label-md text-on-surface-muted">
+                      Used in {selectedDoc.usedInCount} incidents •{' '}
+                      {selectedDoc.verified ? 'Verified' : 'Draft'}
+                    </span>
+                  </div>
+                  <h2 className="font-headline text-headline-md text-on-surface mt-1">
+                    {selectedDoc.title.replace(`${selectedDoc.code}: `, '')}
+                  </h2>
+                </div>
+                <span className="font-mono text-mono-sm text-on-surface-muted">
+                  owner: {selectedDoc.owner}
                 </span>
-                <span className="font-label text-label-md text-on-surface-muted">
-                  Used in {selectedDoc.usedInCount} incidents •{' '}
-                  {selectedDoc.verified ? 'Verified' : 'Draft'}
-                </span>
+              </header>
+
+              {/* Risk Level of Steps Legend */}
+              <div className="p-3 rounded bg-background border border-border flex flex-wrap items-center justify-between gap-gutter-sm">
+                <span className="font-label text-label-md text-on-surface">Risk level of steps:</span>
+                <div className="flex flex-wrap items-center gap-gutter-md">
+                  <span className="inline-flex items-center gap-1.5 font-label text-label-md text-primary">
+                    <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
+                    Low (Auto-approved)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-label text-label-md text-warning">
+                    <span className="w-2 h-2 rounded-full bg-warning" aria-hidden="true" />
+                    Medium (Policy-checked)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-label text-label-md text-critical">
+                    <span className="w-2 h-2 rounded-full bg-critical" aria-hidden="true" />
+                    High (Human approval)
+                  </span>
+                </div>
               </div>
-              <h2 className="font-headline text-headline-md text-on-surface mt-1">
-                {selectedDoc.title.replace(`${selectedDoc.code}: `, '')}
-              </h2>
-            </div>
-            <span className="font-mono text-mono-sm text-on-surface-muted">
-              owner: {selectedDoc.owner}
-            </span>
-          </header>
 
-          {/* Risk Level of Steps Legend */}
-          <div className="p-3 rounded bg-background border border-border flex flex-wrap items-center justify-between gap-gutter-sm">
-            <span className="font-label text-label-md text-on-surface">Risk level of steps:</span>
-            <div className="flex flex-wrap items-center gap-gutter-md">
-              <span className="inline-flex items-center gap-1.5 font-label text-label-md text-primary">
-                <span className="w-2 h-2 rounded-full bg-primary" aria-hidden="true" />
-                Low (Auto-approved)
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-label text-label-md text-warning">
-                <span className="w-2 h-2 rounded-full bg-warning" aria-hidden="true" />
-                Medium (Policy-checked)
-              </span>
-              <span className="inline-flex items-center gap-1.5 font-label text-label-md text-critical">
-                <span className="w-2 h-2 rounded-full bg-critical" aria-hidden="true" />
-                High (Human approval)
-              </span>
-            </div>
-          </div>
-
-          {/* Numbered Steps with Monospace Code Blocks */}
-          <ol className="flex flex-col gap-gutter-md">
-            {selectedDoc.steps.map((step) => {
-              const stepKey = `${selectedDoc.id}-${step.stepNumber}`;
-              const isCopied = copiedKey === stepKey;
-              return (
-                <li
-                  key={stepKey}
-                  className={`p-gutter-md rounded bg-background border flex flex-col gap-gutter-sm ${
-                    step.risk === 'High' ? 'border-critical/40' : 'border-border'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
-                    <span className="font-label text-label-lg text-on-surface">{step.title}</span>
-                    <RiskBadge risk={step.risk} />
-                  </div>
-
-                  <div className="relative group">
-                    <pre className="p-3 pr-20 rounded bg-surface border border-border font-mono text-mono-sm text-on-surface overflow-x-auto">
-                      {step.commands}
-                    </pre>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyCommand(stepKey, step.commands)}
-                      aria-label={`Copy commands for step ${step.stepNumber}`}
-                      className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-elevated border border-border text-on-surface-muted hover:text-on-surface font-label text-label-sm transition-colors"
+              {/* Numbered Steps with Monospace Code Blocks */}
+              <ol className="flex flex-col gap-gutter-md">
+                {selectedDoc.steps.map((step) => {
+                  const stepKey = `${selectedDoc.id}-${step.stepNumber}`;
+                  const isCopied = copiedKey === stepKey;
+                  return (
+                    <li
+                      key={stepKey}
+                      className={`p-gutter-md rounded bg-background border flex flex-col gap-gutter-sm ${
+                        step.risk === 'High' ? 'border-critical/40' : 'border-border'
+                      }`}
                     >
-                      {isCopied ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                          <span className="text-primary">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+                      <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                        <span className="font-label text-label-lg text-on-surface">{step.title}</span>
+                        <RiskBadge risk={step.risk} />
+                      </div>
+
+                      <div className="relative group">
+                        <pre className="p-3 pr-20 rounded bg-surface border border-border font-mono text-mono-sm text-on-surface overflow-x-auto">
+                          {step.commands}
+                        </pre>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyCommand(stepKey, step.commands)}
+                          aria-label={`Copy commands for step ${step.stepNumber}`}
+                          className="absolute top-2 right-2 inline-flex items-center gap-1 px-2 py-1 rounded bg-surface-elevated border border-border text-on-surface-muted hover:text-on-surface font-label text-label-sm transition-colors"
+                        >
+                          {isCopied ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                              <span className="text-primary">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
+          )}
         </section>
       </div>
     </ConsoleShell>

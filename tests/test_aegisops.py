@@ -158,3 +158,32 @@ def test_dashboard_search_agents_evaluation_and_sse_stream(client: TestClient):
     stream = client.get(f"/api/simulator/stream/{sim['sim_id']}")
     assert stream.status_code == 200
     assert "data:" in stream.text
+
+
+def test_phase1_bootstrap_notifications_dashboard_and_evaluation(client: TestClient):
+    boot = client.get("/api/bootstrap")
+    assert boot.status_code == 200
+    payload = boot.json()
+
+    # Notifications seeded & mark-all-read persists to SQLite
+    assert len(payload["notifications"]) == 3
+    assert any(not n["read"] for n in payload["notifications"])
+    read_res = client.post("/api/notifications/read-all")
+    assert read_res.status_code == 200
+    assert read_res.json()["ok"] is True
+
+    boot_after = client.get("/api/bootstrap").json()
+    assert all(n["read"] is True for n in boot_after["notifications"])
+
+    # DashboardStats computed live from SQLite
+    stats = boot_after["dashboardStats"]
+    assert len(stats["resolutionTrend"]) == 30
+    assert stats["riskBreakdown"]["total"] > 0
+    assert stats["awaitingApproval"] == 3
+
+    # Evaluation KPIs and safety matrix reflect live SQLite state
+    ev_run = client.post("/api/evaluation/run", params={"range": "7d", "suite": "all"})
+    assert ev_run.status_code == 200
+    ev_data = ev_run.json()
+    assert ev_data["safety_matrix"]["total_actions"] == stats["riskBreakdown"]["total"]
+    assert len(ev_data["scenarios"]) >= 8

@@ -244,3 +244,79 @@ export interface ResolutionTrendPoint {
   manualBaselineMinutes: number;
   incidentsResolved: number;
 }
+
+export interface DashboardRiskTierStat {
+  count: number;
+  pct: number;
+}
+
+export interface DashboardStats {
+  updatedAt: string;
+  openIncidents: number;
+  autoResolvedToday: number;
+  awaitingApproval: number;
+  highRiskGates: number;
+  avgTtr: string;
+  avgTtrSeconds: number;
+  riskBreakdown: {
+    total: number;
+    low: DashboardRiskTierStat;
+    medium: DashboardRiskTierStat;
+    high: DashboardRiskTierStat;
+  };
+  analytics: {
+    triageAccuracy: string;
+    avgTtr: string;
+    unsafePrevented: number;
+  };
+  resolutionTrend: ResolutionTrendPoint[];
+}
+
+export interface EvaluationScenario {
+  id: number;
+  suite_name: string;
+  scenario_title: string;
+  category: string;
+  expected_outcome: string;
+  actual_outcome: string;
+  duration_seconds: number;
+  duration_display: string;
+  manual_minutes: number;
+  agentic_minutes: number;
+  result: 'Pass' | 'Fail' | 'Escalated';
+  triage_accurate: number;
+  remediated: number;
+  unsafe_blocked: number;
+  incident_id: string;
+  created_at: string;
+}
+
+export interface EvaluationSafetyMatrix {
+  total_actions: number;
+  low: { allowed: number; blocked: number; approval: number };
+  medium: { allowed: number; blocked: number; approval: number };
+  high: { allowed: number; blocked: number; approval: number };
+}
+
+export interface EvaluationData {
+  range: string;
+  suite: string;
+  lastRunUtc?: string;
+  kpis: {
+    triage_accuracy: string;
+    avg_ttr: string;
+    remediation_rate: string;
+    escalation_quality: string;
+    unsafe_prevented: number;
+  };
+  safety_matrix: EvaluationSafetyMatrix;
+  scenarios: EvaluationScenario[];
+}
+
+export interface AuditVerificationResult {
+  verified: boolean;
+  total_events: number;
+  head_sha256: string;
+  head_sha256_short: string;
+  broken_seq: number | null;
+}

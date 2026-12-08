@@ -16,7 +16,6 @@ import {
   X,
 } from 'lucide-react';
 import { useAegis } from '../context/AegisContext';
-import { KNOWLEDGE_DOCS } from '../data/mockData';
 import { RoutePath } from '../types/aegis';
 
 interface ConsoleShellProps {
@@ -29,6 +28,9 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
     navigate,
     incidents,
     auditEvents,
+    kbDocs,
+    agents,
+    geminiLive,
     notifications,
     markAllNotificationsRead,
     openIncidentsCount,
@@ -92,12 +94,14 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
             i.service.toLowerCase().includes(q)
         )
         .slice(0, 4),
-      docs: KNOWLEDGE_DOCS.filter(
-        (d) =>
-          d.code.toLowerCase().includes(q) ||
-          d.title.toLowerCase().includes(q) ||
-          d.snippet.toLowerCase().includes(q)
-      ).slice(0, 3),
+      docs: kbDocs
+        .filter(
+          (d) =>
+            d.code.toLowerCase().includes(q) ||
+            d.title.toLowerCase().includes(q) ||
+            d.snippet.toLowerCase().includes(q)
+        )
+        .slice(0, 3),
       logs: auditEvents
         .filter(
           (ev) =>
@@ -107,7 +111,7 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
         )
         .slice(0, 3),
     };
-  }, [auditEvents, incidents, searchQuery]);
+  }, [auditEvents, incidents, kbDocs, searchQuery]);
 
   const navItems: Array<{
     id: RoutePath;
@@ -246,15 +250,15 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
           >
             <span
               role="status"
-              aria-label="6 agents online"
+              aria-label={`${agents.length} agents online`}
               className="w-2 h-2 rounded-full bg-primary shrink-0"
             />
             <div className="flex flex-col min-w-0">
               <span className="font-label text-label-md text-on-surface whitespace-nowrap">
-                6 / 6 Agents Active
+                {agents.filter((a) => a.status !== 'Idle').length} / {agents.length || 6} Agents Active
               </span>
               <span className="font-mono text-mono-sm text-on-surface-muted truncate">
-                cluster: us-east-prod
+                {geminiLive ? 'gemini-2.5 • us-east-prod' : 'us-east-prod • offline-rag'}
               </span>
             </div>
           </button>
