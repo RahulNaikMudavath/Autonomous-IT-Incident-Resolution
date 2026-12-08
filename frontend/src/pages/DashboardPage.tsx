@@ -9,6 +9,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import { AgentEfficiencyChart } from '../components/AgentEfficiencyChart';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
 import { ResolutionTrendChart } from '../components/ResolutionTrendChart';
@@ -367,6 +368,9 @@ export const DashboardPage: React.FC = () => {
 
       {/* 30-DAY RESOLUTION TIME TRENDS */}
       <ResolutionTrendChart />
+
+      {/* AGENT EFFICIENCY BAR CHART */}
+      <AgentEfficiencyChart />
 
       {/* BOTTOM ROW: 3 Chart Cards */}
       <section
