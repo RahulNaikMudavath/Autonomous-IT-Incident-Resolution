@@ -1,0 +1,171 @@
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+@pytest.fixture()
+def client(tmp_path: Path, monkeypatch):
+    db_file = tmp_path / "test_aegisops.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_file))
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+
+    from backend.app.config import settings
+    settings.database_path = str(db_file)
+    settings.gemini_api_key = ""
+
+    from backend.app.db.seed import seed_database
+    seed_database(force=True)
+
+    from backend.app.main import app
+    with TestClient(app) as c:
+        yield c
+
+
+def test_all_11_html_routes_render(client: TestClient):
+    routes = [
+        "/",
+        "/dashboard",
+        "/incidents",
+        "/incidents/board",
+        "/incidents/INC-2041",
+        "/approvals",
+        "/agents",
+        "/audit-trail",
+        "/knowledge-base",
+        "/simulator",
+        "/evaluation",
+    ]
+    for route in routes:
+        res = client.get(route)
+        assert res.status_code == 200, f"Route {route} failed with {res.status_code}"
+        assert "AegisOps" in res.text
+
+
+def test_policy_engine_enforces_least_privilege_and_risk_gates():
+    from backend.app.services.policy import PolicyEngine
+
+    policy = PolicyEngine("v2.4-strict")
+
+    # Triage cannot execute destructive shell commands
+    unauthorized = policy.evaluate(agent_id="triage", tool_name="ssh_purge_and_reload")
+    assert not unauthorized.permitted
+    assert unauthorized.requires_human_approval
+
+    # High-risk Executor tool requires human approval
+    high_risk = policy.evaluate(agent_id="executor", tool_name="ssh_purge_and_reload")
+    assert high_risk.permitted
+    assert high_risk.risk_tier == "High"
+    assert high_risk.requires_human_approval
+
+    # Low-risk read-only tool is auto-approved
+    low_risk = policy.evaluate(agent_id="investigation", tool_name="query_logs")
+    assert low_risk.permitted
+    assert low_risk.risk_tier == "Low"
+    assert not low_risk.requires_human_approval
+
+
+def test_rag_retrieves_relevant_runbook(client: TestClient):
+    res = client.get("/api/kb", params={"q": "logrotate disk prod-db", "category": "All"})
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total"] >= 1
+    assert data["results"][0]["doc_id"] == "RB-104"
+
+    filtered = client.get("/api/kb", params={"q": "disk", "category": "Historical Ticket"})
+    assert filtered.status_code == 200
+    assert all(r["category"] == "Historical Ticket" for r in filtered.json()["results"])
+
+
+def test_audit_hash_chain_integrity_and_csv_export(client: TestClient):
+    verify = client.get("/api/audit/verify")
+    assert verify.status_code == 200
+    v_data = verify.json()
+    assert v_data["verified"] is True
+    assert v_data["total_events"] >= 10
+
+    csv_res = client.get("/api/audit/export.csv")
+    assert csv_res.status_code == 200
+    assert "event_id,timestamp_utc,incident_id" in csv_res.text
+
+
+def test_simulator_and_human_approval_workflow(client: TestClient):
+    # 1. Inject simulated incident requiring human approval
+    sim_res = client.post(
+        "/api/simulator/run",
+        json={
+            "scenario_key": "service-crash",
+            "target_service": "payments-api",
+            "severity": "Critical",
+            "require_human_approval": True,
+        },
+    )
+    assert sim_res.status_code == 200
+    sim = sim_res.json()
+    assert sim["status"] == "Awaiting Approval"
+    assert sim["approval_id"] is not None
+
+    # 2. Verify incident appears in detail view
+    inc_res = client.get(f"/api/incidents/{sim['incident_id']}")
+    assert inc_res.status_code == 200
+    assert inc_res.json()["status"] == "Awaiting Approval"
+
+    # 3. Approve the gated remediation step
+    dec_res = client.post(
+        f"/api/approvals/{sim['approval_id']}/decide",
+        json={"action": "approve", "note": "Approved in pytest"},
+    )
+    assert dec_res.status_code == 200
+    assert dec_res.json()["incident_status"] == "Resolved"
+
+    # 4. Verify audit hash chain remains intact after mutations
+    verify = client.get("/api/audit/verify").json()
+    assert verify["verified"] is True
+
+
+def test_escalate_and_rollback_endpoints(client: TestClient):
+    esc = client.post("/api/incidents/INC-2040/escalate", json={"actor": "Alex Kim"})
+    assert esc.status_code == 200
+    assert esc.json()["status"] == "Escalated"
+
+    rb = client.post("/api/incidents/INC-2039/rollback", json={"actor": "Alex Kim"})
+    assert rb.status_code == 200
+    assert rb.json()["status"] == "Rolled Back"
+
+    summary = client.get("/api/incidents/INC-2041/summary")
+    assert summary.status_code == 200
+    assert "INC-2041" in summary.json()["summary"]
+
+
+def test_dashboard_search_agents_evaluation_and_sse_stream(client: TestClient):
+    dash = client.get("/api/dashboard")
+    assert dash.status_code == 200
+    assert dash.json()["kpis"]["awaiting_approval"] == 3
+
+    filtered = client.get("/api/incidents", params={"q": "INC-2041", "status": "awaiting-approval"})
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+
+    search = client.get("/api/search", params={"q": "prod-db-02"})
+    assert search.status_code == 200
+    assert len(search.json()["incidents"]) >= 1
+
+    agents = client.get("/api/agents")
+    assert agents.status_code == 200
+    assert len(agents.json()["items"]) == 6
+
+    ev = client.get("/api/evaluation", params={"suite": "runtime"})
+    assert ev.status_code == 200
+    assert len(ev.json()["scenarios"]) == 4
+
+    sim = client.post(
+        "/api/simulator/run",
+        json={"scenario_key": "cpu-spike", "target_service": "web-03", "severity": "Medium", "require_human_approval": True},
+    ).json()
+    assert sim["status"] == "Resolved"
+    stream = client.get(f"/api/simulator/stream/{sim['sim_id']}")
+    assert stream.status_code == 200
+    assert "data:" in stream.text
+

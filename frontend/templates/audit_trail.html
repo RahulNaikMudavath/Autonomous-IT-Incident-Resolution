@@ -1,0 +1,204 @@
+{% extends "base_console.html" %}
+
+{% block content %}
+<!-- Top Header & Filter Controls -->
+<section aria-label="Audit Trail Controls" class="flex flex-col gap-gutter-md">
+  <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+    <h1 class="font-headline text-headline-lg text-on-surface">Audit Trail</h1>
+
+    <a href="/api/audit/export.csv" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-transparent border border-border hover:bg-surface-elevated text-on-surface transition-colors duration-state-change">
+      <i data-lucide="download" class="w-4 h-4 text-on-surface-muted"></i>
+      <span class="font-label text-label-lg">Export CSV</span>
+    </a>
+  </div>
+
+  <div class="bg-surface border border-border rounded-md p-gutter-md flex flex-wrap items-center gap-gutter-sm">
+    <div class="relative flex-1 min-w-[220px]">
+      <i data-lucide="search" class="w-4 h-4 text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2"></i>
+      <input id="audit-search" type="search" placeholder="Search events, incident IDs, or actors..." aria-label="Search audit events" class="w-full pl-9 pr-3 py-1.5 rounded bg-background border border-border font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+    </div>
+
+    <select id="audit-agent" aria-label="Filter by Agent" class="px-3 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary">
+      <option value="all">Agent: All</option>
+      <option value="orchestrator">Orchestrator</option>
+      <option value="triage">Triage</option>
+      <option value="investigation">Investigation</option>
+      <option value="planner">Planner</option>
+      <option value="executor">Executor</option>
+      <option value="validation">Validation</option>
+    </select>
+
+    <select id="audit-type" aria-label="Filter by Event Type" class="px-3 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary">
+      <option value="all">Event Type: All</option>
+      <option value="evidence">Evidence</option>
+      <option value="decision">Decision</option>
+      <option value="tool-call">Tool Call</option>
+      <option value="approval">Approval</option>
+      <option value="outcome">Outcome</option>
+    </select>
+
+    <select id="audit-risk" aria-label="Filter by Risk" class="px-3 py-1.5 rounded bg-background border border-border font-label text-label-md text-on-surface focus:outline-none focus:border-primary">
+      <option value="all">Risk: All</option>
+      <option value="low">Low</option>
+      <option value="medium">Medium</option>
+      <option value="high">High</option>
+    </select>
+  </div>
+</section>
+
+<!-- Main Area: Audit Table + Integrity Card -->
+<div class="grid grid-cols-1 xl:grid-cols-[1fr_260px] gap-gutter-lg items-start">
+  <section aria-label="Audit Events Table" class="bg-surface border border-border rounded-md overflow-hidden min-w-0">
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead class="sticky top-0 z-10 bg-surface border-b border-border">
+          <tr>
+            <th scope="col" class="w-8 pl-gutter-md py-3"></th>
+            <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Timestamp</span></th>
+            <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Incident</span></th>
+            <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Agent</span></th>
+            <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Event Type</span></th>
+            <th scope="col" class="px-3 py-3 text-on-surface-muted"><span class="font-label text-label-md uppercase tracking-wider">Details</span></th>
+            <th scope="col" class="px-3 py-3 text-on-surface-muted whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Actor</span></th>
+            <th scope="col" class="px-gutter-md py-3 text-on-surface-muted text-right whitespace-nowrap"><span class="font-label text-label-md uppercase tracking-wider">Result</span></th>
+          </tr>
+        </thead>
+        <tbody id="audit-tbody" class="divide-y divide-border">
+          {% for ev in audit['items'] %}
+          <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-{{ ev.event_id }}">
+            <td class="pl-gutter-md py-3"><i data-lucide="{% if loop.first %}chevron-down{% else %}chevron-right{% endif %}" class="w-4 h-4 {% if loop.first %}text-primary{% else %}text-on-surface-muted{% endif %}"></i></td>
+            <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">{{ ev.timestamp_utc }}</span></td>
+            <td class="px-3 py-3 whitespace-nowrap"><a href="/incidents/{{ ev.incident_id }}" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">{{ ev.incident_id }}</a></td>
+            <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">{{ ev.agent }}</span></td>
+            <td class="px-3 py-3 whitespace-nowrap">
+              <span class="px-2 py-0.5 rounded-full {% if ev.event_type == 'Approval' %}bg-warning-container border border-warning/30 text-on-warning-container{% elif ev.event_type in ('Tool Call', 'Outcome') %}bg-primary-container border border-primary/30 text-on-primary-container{% else %}bg-surface-elevated border border-border text-on-surface{% endif %} font-label text-label-sm">{{ ev.event_type }}</span>
+            </td>
+            <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">{{ ev.details }}</span></td>
+            <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">{{ ev.actor }}</span></td>
+            <td class="px-gutter-md py-3 whitespace-nowrap text-right">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full {% if ev.result == 'Success' %}bg-primary-container border border-primary/30 text-on-primary-container{% elif ev.result == 'Blocked' %}bg-warning-container border border-warning/30 text-on-warning-container{% else %}bg-critical-container border border-critical/30 text-on-critical-container{% endif %} font-label text-label-sm">{{ ev.result }}</span>
+            </td>
+          </tr>
+          <tr id="payload-{{ ev.event_id }}" class="{% if not loop.first %}hidden{% endif %} bg-background">
+            <td colspan="8" class="px-gutter-lg py-3 border-t border-border">
+              <pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">{{ ev.payload_json }}</pre>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <footer class="px-gutter-lg py-3 border-t border-border flex flex-wrap items-center justify-between gap-gutter-md">
+      <span id="audit-count-label" class="font-label text-label-md text-on-surface-muted tabular-nums">Showing {{ audit['items']|length }} of {{ audit.total }} events</span>
+      <nav aria-label="Pagination" class="flex items-center gap-1">
+        <button id="audit-prev" type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-label text-label-md">Previous</button>
+        <span id="audit-page-num" class="px-2.5 py-1 rounded bg-primary-container border border-primary/30 text-primary font-mono text-mono-sm">1</span>
+        <button id="audit-next" type="button" class="px-2.5 py-1 rounded border border-border text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated font-label text-label-md">Next</button>
+      </nav>
+    </footer>
+  </section>
+
+  <!-- Integrity Card -->
+  <aside aria-labelledby="integrity-heading" class="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-md sticky top-24">
+    <header class="flex items-center gap-gutter-sm">
+      <div class="p-2 rounded bg-primary-container border border-primary/30 text-primary shrink-0"><i data-lucide="lock" class="w-4 h-4"></i></div>
+      <h2 id="integrity-heading" class="font-headline text-headline-md text-on-surface">Integrity</h2>
+    </header>
+
+    <p id="integrity-total" class="font-body text-body-md text-on-surface">Immutable log, {{ audit.integrity.total_events }} events</p>
+
+    <div class="p-3 rounded bg-background border border-border flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <span class="font-label text-label-md text-on-surface-muted">Hash Chain</span>
+        <span id="integrity-status" class="inline-flex items-center gap-1 font-label text-label-md text-primary">
+          <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+          {% if audit.integrity.verified %}Verified{% else %}Tampered{% endif %}
+        </span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="font-label text-label-md text-on-surface-muted">Head SHA-256</span>
+        <span id="integrity-head" class="font-mono text-mono-sm text-on-surface">{{ audit.integrity.head_sha256_short }}</span>
+      </div>
+    </div>
+
+    <button id="btn-verify-chain" type="button" class="w-full px-3 py-2 rounded border border-border hover:bg-surface-elevated font-label text-label-md text-on-surface transition-colors">
+      Re-verify SHA-256 Chain
+    </button>
+  </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  let page = 1;
+  const searchEl = document.getElementById('audit-search');
+  const agentEl = document.getElementById('audit-agent');
+  const typeEl = document.getElementById('audit-type');
+  const riskEl = document.getElementById('audit-risk');
+  const tbody = document.getElementById('audit-tbody');
+
+  function bindRowExpand() {
+    document.querySelectorAll('.audit-row').forEach((row) => {
+      row.addEventListener('click', () => {
+        const payloadRow = document.getElementById(row.getAttribute('data-payload-id'));
+        if (payloadRow) payloadRow.classList.toggle('hidden');
+      });
+    });
+  }
+  bindRowExpand();
+
+  async function loadAudit() {
+    const params = new URLSearchParams({
+      q: searchEl.value,
+      agent: agentEl.value,
+      event_type: typeEl.value,
+      risk: riskEl.value,
+      page: String(page),
+      per_page: '10',
+    });
+    const res = await fetch(`/api/audit?${params.toString()}`);
+    const data = await res.json();
+    tbody.innerHTML = data.items.map((ev, idx) => {
+      const evCls = ev.event_type === 'Approval' ? 'bg-warning-container border-warning/30 text-on-warning-container'
+        : ((ev.event_type === 'Tool Call' || ev.event_type === 'Outcome') ? 'bg-primary-container border-primary/30 text-on-primary-container' : 'bg-surface-elevated border-border text-on-surface');
+      const resCls = ev.result === 'Success' ? 'bg-primary-container border-primary/30 text-on-primary-container'
+        : (ev.result === 'Blocked' ? 'bg-warning-container border-warning/30 text-on-warning-container' : 'bg-critical-container border-critical/30 text-on-critical-container');
+      return `
+        <tr class="audit-row hover:bg-surface-elevated transition-colors duration-state-change cursor-pointer" data-payload-id="payload-${AegisUI.escapeHtml(ev.event_id)}">
+          <td class="pl-gutter-md py-3"><i data-lucide="chevron-right" class="w-4 h-4 text-on-surface-muted"></i></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted tabular-nums">${AegisUI.escapeHtml(ev.timestamp_utc)}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap"><a href="/incidents/${encodeURIComponent(ev.incident_id)}" onclick="event.stopPropagation()" class="font-mono text-mono-sm text-primary hover:underline">${AegisUI.escapeHtml(ev.incident_id)}</a></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-body text-body-sm text-on-surface">${AegisUI.escapeHtml(ev.agent)}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full border font-label text-label-sm ${evCls}">${AegisUI.escapeHtml(ev.event_type)}</span></td>
+          <td class="px-3 py-3"><span class="font-body text-body-sm text-on-surface">${AegisUI.escapeHtml(ev.details)}</span></td>
+          <td class="px-3 py-3 whitespace-nowrap"><span class="font-mono text-mono-sm text-on-surface-muted">${AegisUI.escapeHtml(ev.actor)}</span></td>
+          <td class="px-gutter-md py-3 whitespace-nowrap text-right"><span class="inline-flex items-center px-2 py-0.5 rounded-full border font-label text-label-sm ${resCls}">${AegisUI.escapeHtml(ev.result)}</span></td>
+        </tr>
+        <tr id="payload-${AegisUI.escapeHtml(ev.event_id)}" class="${idx === 0 ? '' : 'hidden'} bg-background">
+          <td colspan="8" class="px-gutter-lg py-3 border-t border-border"><pre class="font-mono text-mono-sm text-on-surface overflow-x-auto">${AegisUI.escapeHtml(ev.payload_json)}</pre></td>
+        </tr>`;
+    }).join('');
+    if (window.lucide) window.lucide.createIcons();
+    bindRowExpand();
+    document.getElementById('audit-count-label').textContent = `Showing ${data.items.length} of ${data.total} events`;
+    document.getElementById('audit-page-num').textContent = String(page);
+  }
+
+  let debounce;
+  searchEl.addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(() => { page = 1; loadAudit(); }, 180); });
+  [agentEl, typeEl, riskEl].forEach((el) => el.addEventListener('change', () => { page = 1; loadAudit(); }));
+  document.getElementById('audit-prev').addEventListener('click', () => { if (page > 1) { page--; loadAudit(); } });
+  document.getElementById('audit-next').addEventListener('click', () => { page++; loadAudit(); });
+
+  document.getElementById('btn-verify-chain').addEventListener('click', async () => {
+    const res = await fetch('/api/audit/verify');
+    const data = await res.json();
+    document.getElementById('integrity-total').textContent = `Immutable log, ${data.total_events} events`;
+    document.getElementById('integrity-head').textContent = data.head_sha256_short;
+    AegisUI.showToast(data.verified ? `Hash chain verified across ${data.total_events} events` : 'Chain verification failed', data.verified ? 'primary' : 'critical');
+  });
+})();
+</script>
+{% endblock %}
