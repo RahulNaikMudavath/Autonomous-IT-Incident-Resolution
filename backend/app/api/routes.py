@@ -1,20 +1,32 @@
 import asyncio
 import csv
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from backend.app.config import settings
 from backend.app.db.database import db_session
 from backend.app.db.seed import seed_database
-from backend.app.services.audit import AuditService
+from backend.app.services.audit import AuditService, utc_iso
+from backend.app.security.dependencies import (
+    AuthenticatedUser,
+    require_active_user,
+    require_admin,
+    verify_webhook_auth,
+)
 from backend.app.services.host_telemetry import SandboxTargetManager, get_live_host_metrics
-from backend.app.services.orchestrator import MultiAgentOrchestrator, SCENARIO_PRESETS
+from backend.app.services.orchestrator import (
+    ConflictError,
+    MultiAgentOrchestrator,
+    SCENARIO_PRESETS,
+    UnsupportedScenarioError,
+)
 from backend.app.services.rag import KnowledgeBaseRAG
 
 router = APIRouter(prefix="/api", tags=["api"])
@@ -28,7 +40,13 @@ sandbox_mgr = SandboxTargetManager()
 class ApprovalDecisionRequest(BaseModel):
     action: str  # approve | reject | request_evidence
     note: str = ""
-    actor: str = settings.default_operator_name
+    actor: str | None = None
+    simulate_validation_failure: bool | None = None
+    simulate_execution_failure: str | None = None
+
+
+class ExecutionModeRequest(BaseModel):
+    execution_mode: str
 
 
 class SimulatorRunRequest(BaseModel):
@@ -37,6 +55,8 @@ class SimulatorRunRequest(BaseModel):
     severity: str = "High"
     require_human_approval: bool = True
     simulate_validation_failure: bool = False
+    simulate_execution_failure: str | None = None
+    execution_mode: str | None = None
     incident_id: str | None = None
 
 
@@ -48,7 +68,9 @@ class IncidentIngestRequest(BaseModel):
     raw_logs: list[str] = []
     require_human_approval: bool = True
     simulate_validation_failure: bool = False
-    actor: str = settings.default_operator_name
+    simulate_execution_failure: str | None = None
+    execution_mode: str | None = None
+    actor: str | None = None
 
 
 class KBDocumentCreateRequest(BaseModel):
@@ -62,16 +84,29 @@ class KBDocumentCreateRequest(BaseModel):
 
 
 class IncidentActionRequest(BaseModel):
-    actor: str = settings.default_operator_name
+    actor: str | None = None
+
+
+OPEN_INCIDENT_STATUSES = (
+    "Investigating",
+    "Awaiting Approval",
+    "Approved",
+    "Executing",
+    "Validating",
+    "Escalated",
+    "Failed",
+)
 
 
 def get_sidebar_counts() -> dict[str, Any]:
+    placeholders = ",".join("?" for _ in OPEN_INCIDENT_STATUSES)
     with db_session() as conn:
         open_count = conn.execute(
-            "SELECT COUNT(*) FROM incidents WHERE status IN ('Investigating', 'Awaiting Approval', 'Escalated')"
+            f"SELECT COUNT(*) FROM incidents WHERE status IN ({placeholders})",
+            OPEN_INCIDENT_STATUSES,
         ).fetchone()[0]
         pending_approvals = conn.execute(
-            "SELECT COUNT(*) FROM approvals WHERE status = 'Pending'"
+            "SELECT COUNT(*) FROM approvals WHERE status IN ('Pending', 'Evidence Requested')"
         ).fetchone()[0]
         active_agents = conn.execute(
             "SELECT COUNT(*) FROM agents"
@@ -86,7 +121,12 @@ def get_sidebar_counts() -> dict[str, Any]:
 
 @router.get("/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "gemini_live": orchestrator.gemini.is_live, "policy": settings.policy_version}
+    return {
+        "status": "ok",
+        "gemini_live": orchestrator.gemini.is_live,
+        "policy": settings.policy_version,
+        "execution_mode": settings.execution_mode,
+    }
 
 
 def _agent_key_from_name(name: str) -> str:
@@ -114,7 +154,8 @@ def _format_bootstrap_payload() -> dict[str, Any]:
         tl_rows = conn.execute("SELECT * FROM timeline_events ORDER BY id ASC").fetchall()
         hyp_rows = conn.execute("SELECT * FROM hypotheses ORDER BY rank ASC").fetchall()
         step_rows = conn.execute("SELECT * FROM remediation_steps ORDER BY step_order ASC").fetchall()
-        apr_rows = conn.execute("SELECT * FROM approvals WHERE status = 'Pending' ORDER BY requested_at DESC").fetchall()
+        apr_rows = conn.execute("SELECT * FROM approvals WHERE status IN ('Pending', 'Evidence Requested') ORDER BY requested_at DESC").fetchall()
+        tr_rows = conn.execute("SELECT * FROM incident_transitions ORDER BY id ASC").fetchall()
         audit_rows = conn.execute("SELECT * FROM audit_events ORDER BY seq DESC").fetchall()
         agent_rows = conn.execute("SELECT * FROM agents").fetchall()
         kb_rows = conn.execute("SELECT * FROM kb_documents ORDER BY used_in_count DESC").fetchall()
@@ -133,6 +174,10 @@ def _format_bootstrap_payload() -> dict[str, Any]:
     step_by_inc: dict[str, list[dict[str, Any]]] = {}
     for r in step_rows:
         step_by_inc.setdefault(r["incident_id"], []).append(dict(r))
+
+    tr_by_inc: dict[str, list[dict[str, Any]]] = {}
+    for r in tr_rows:
+        tr_by_inc.setdefault(r["incident_id"], []).append(dict(r))
 
     apr_by_inc = {r["incident_id"]: dict(r) for r in apr_rows}
 
@@ -249,6 +294,8 @@ def _format_bootstrap_payload() -> dict[str, Any]:
             "openedUtc": opened_utc,
             "openedTimestamp": d["opened_at"],
             "needsApproval": d["status"] == "Awaiting Approval",
+            "executionMode": d.get("execution_mode") or "DEMO",
+            "transitions": tr_by_inc.get(inc_id, []),
             "dateBucket": d.get("date_bucket") or "24h",
             "pipeline": pipeline,
             "timeline": timeline,
@@ -376,6 +423,7 @@ def _format_bootstrap_payload() -> dict[str, Any]:
         "evaluation": _build_evaluation_payload(range_key="7d", suite="all"),
         "integrity": integrity,
         "gemini_live": orchestrator.gemini.is_live,
+        "execution_mode": settings.execution_mode,
     }
 
 
@@ -393,23 +441,25 @@ def _get_telemetry_items() -> list[dict[str, Any]]:
 
 
 def _build_dashboard_stats() -> dict[str, Any]:
+    placeholders = ",".join("?" for _ in OPEN_INCIDENT_STATUSES)
     with db_session() as conn:
         open_incidents = conn.execute(
-            "SELECT COUNT(*) FROM incidents WHERE status IN ('Investigating', 'Awaiting Approval', 'Escalated')"
+            f"SELECT COUNT(*) FROM incidents WHERE status IN ({placeholders})",
+            OPEN_INCIDENT_STATUSES,
         ).fetchone()[0]
         resolved_count = conn.execute(
             "SELECT COUNT(*) FROM incidents WHERE status = 'Resolved'"
         ).fetchone()[0]
         awaiting_approval = conn.execute(
-            "SELECT COUNT(*) FROM approvals WHERE status = 'Pending'"
+            "SELECT COUNT(*) FROM approvals WHERE status IN ('Pending', 'Evidence Requested')"
         ).fetchone()[0]
         high_risk_gates = conn.execute(
-            "SELECT COUNT(*) FROM approvals WHERE status = 'Pending' AND risk_tier = 'High'"
+            "SELECT COUNT(*) FROM approvals WHERE status IN ('Pending', 'Evidence Requested') AND risk_tier = 'High'"
         ).fetchone()[0]
         avg_ttr_row = conn.execute(
             "SELECT AVG(ttr_seconds) FROM incidents WHERE ttr_seconds IS NOT NULL"
         ).fetchone()
-        avg_sec = int(round(avg_ttr_row[0])) if avg_ttr_row and avg_ttr_row[0] else 252
+        avg_sec = int(round(avg_ttr_row[0])) if avg_ttr_row and avg_ttr_row[0] is not None else 0
         risk_counts = conn.execute(
             "SELECT risk_tier, COUNT(*) as cnt FROM remediation_steps GROUP BY risk_tier"
         ).fetchall()
@@ -438,7 +488,7 @@ def _build_dashboard_stats() -> dict[str, Any]:
     triage_pct = round(sum(r["triage_accurate"] for r in eval_rows) * 100 / eval_count, 1) if eval_rows else 96.4
 
     # Build 30-day resolution trend anchored to today, folding live resolved incidents into recent points
-    resolved_secs = [r["ttr_seconds"] for r in inc_trend_rows if r["status"] == "Resolved" and r["ttr_seconds"]]
+    resolved_secs = [r["ttr_seconds"] for r in inc_trend_rows if r["status"] == "Resolved" and r["ttr_seconds"] is not None]
     today_median = round((avg_sec / 60.0), 1)
     manual_base = round(
         sum(r["manual_minutes"] for r in eval_rows) / eval_count, 1
@@ -495,51 +545,74 @@ def _build_dashboard_stats() -> dict[str, Any]:
 
 
 @router.get("/bootstrap")
-def bootstrap_state() -> dict[str, Any]:
+def bootstrap_state(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     return _format_bootstrap_payload()
 
 
 @router.post("/reset")
-def reset_demo_state() -> dict[str, Any]:
+def reset_demo_state(principal: AuthenticatedUser = Depends(require_admin)) -> dict[str, Any]:
     seed_database(force=True)
+    audit_service.record_event(
+        incident_id="SYSTEM",
+        agent="Orchestrator",
+        event_type="Decision",
+        risk_tier="High",
+        details=f"Environment reset to seed state by {principal.username}",
+        actor=principal.display_name,
+        result="Success",
+        payload={"action": "RESET_DATABASE", "actor": principal.username, "role": principal.role},
+    )
     return _format_bootstrap_payload()
 
 
 @router.post("/notifications/read-all")
-def mark_all_notifications_read() -> dict[str, Any]:
+def mark_all_notifications_read(principal: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     with db_session() as conn:
         conn.execute("UPDATE notifications SET is_read = 1 WHERE is_read = 0")
-    return {"ok": True}
+    return {"ok": True, "actor": principal.username}
 
 
 @router.post("/notifications/{notif_id}/read")
-def mark_notification_read(notif_id: str) -> dict[str, Any]:
+def mark_notification_read(notif_id: str, principal: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     with db_session() as conn:
         cur = conn.execute("UPDATE notifications SET is_read = 1 WHERE id = ?", (notif_id,))
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Notification not found")
-    return {"ok": True, "id": notif_id}
+    return {"ok": True, "id": notif_id, "actor": principal.username}
 
 
 @router.post("/incidents/{incident_id}/decide")
-def decide_by_incident(incident_id: str, body: ApprovalDecisionRequest) -> dict[str, Any]:
+def decide_by_incident(
+    incident_id: str,
+    body: ApprovalDecisionRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
+    if body.action not in ("approve", "reject", "request_evidence"):
+        raise HTTPException(status_code=400, detail="Invalid action")
     with db_session() as conn:
         row = conn.execute(
-            "SELECT id FROM approvals WHERE incident_id = ? AND status = 'Pending' LIMIT 1",
+            "SELECT id FROM approvals WHERE incident_id = ? AND status IN ('Pending', 'Evidence Requested') LIMIT 1",
             (incident_id,),
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail=f"No pending approval for {incident_id}")
-    return orchestrator.decide_approval(
-        approval_id=row["id"],
-        action=body.action,
-        actor=body.actor,
-        note=body.note,
-    )
+    try:
+        return orchestrator.decide_approval(
+            approval_id=row["id"],
+            action=body.action,
+            actor=principal.display_name,
+            note=body.note,
+            simulate_validation_failure=body.simulate_validation_failure,
+            simulate_execution_failure=body.simulate_execution_failure,
+        )
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.get("/search")
-def global_search(q: str = "") -> dict[str, Any]:
+def global_search(q: str = "", _user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     term = f"%{q.strip()}%"
     with db_session() as conn:
         incs = conn.execute(
@@ -562,7 +635,7 @@ def global_search(q: str = "") -> dict[str, Any]:
 
 
 @router.get("/dashboard")
-def dashboard_summary() -> dict[str, Any]:
+def dashboard_summary(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     with db_session() as conn:
         feed_rows = conn.execute(
             "SELECT id, title, service, severity, status, agent_short, opened_at FROM incidents ORDER BY opened_at DESC LIMIT 8"
@@ -598,6 +671,7 @@ def list_incidents(
     agent: str = "all",
     page: Annotated[int, Query(ge=1)] = 1,
     per_page: Annotated[int, Query(ge=1, le=50)] = 12,
+    _user: AuthenticatedUser = Depends(require_active_user),
 ) -> dict[str, Any]:
     clauses: list[str] = []
     params: list[Any] = []
@@ -642,36 +716,71 @@ def list_incidents(
             "All": all_count,
             "Investigating": status_counts.get("Investigating", 0),
             "Awaiting Approval": status_counts.get("Awaiting Approval", 0),
+            "Approved": status_counts.get("Approved", 0),
+            "Executing": status_counts.get("Executing", 0),
+            "Validating": status_counts.get("Validating", 0),
             "Resolved": status_counts.get("Resolved", 0),
             "Escalated": status_counts.get("Escalated", 0),
             "Rolled Back": status_counts.get("Rolled Back", 0),
+            "Failed": status_counts.get("Failed", 0),
         },
         "items": [dict(r) for r in rows],
     }
 
 
 @router.get("/telemetry")
-def list_service_telemetry() -> dict[str, Any]:
+def list_service_telemetry(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     return {"items": _get_telemetry_items()}
 
 
 @router.post("/incidents/ingest")
-def ingest_incident(body: IncidentIngestRequest) -> dict[str, Any]:
-    result = orchestrator.ingest_custom_incident(
-        title=body.title,
-        service=body.service,
-        severity=body.severity,
-        raw_alerts=body.raw_alerts,
-        raw_logs=body.raw_logs,
-        require_human_approval=body.require_human_approval,
-        simulate_validation_failure=body.simulate_validation_failure,
-        actor=body.actor,
-    )
+def ingest_incident(
+    request: Request,
+    body: IncidentIngestRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
+    idem_key = (request.headers.get("idempotency-key") or "").strip()
+    fp = hashlib.sha256(f"ingest:{idem_key}".encode("utf-8")).hexdigest() if idem_key else None
+    if fp:
+        with db_session() as conn:
+            existing = conn.execute(
+                "SELECT id, status, service FROM incidents WHERE alert_fingerprint = ? LIMIT 1",
+                (fp,),
+            ).fetchone()
+        if existing:
+            return {
+                "ok": True,
+                "deduplicated": True,
+                "incident": {
+                    "incident_id": existing["id"],
+                    "status": existing["status"],
+                    "service": existing["service"],
+                },
+            }
+    try:
+        result = orchestrator.ingest_custom_incident(
+            title=body.title,
+            service=body.service,
+            severity=body.severity,
+            raw_alerts=body.raw_alerts,
+            raw_logs=body.raw_logs,
+            require_human_approval=body.require_human_approval,
+            simulate_validation_failure=body.simulate_validation_failure,
+            simulate_execution_failure=body.simulate_execution_failure,
+            execution_mode=body.execution_mode,
+            alert_fingerprint=fp,
+            actor=principal.display_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, "incident": result}
 
 
 @router.get("/incidents/{incident_id}")
-def get_incident_detail(incident_id: str) -> dict[str, Any]:
+def get_incident_detail(
+    incident_id: str,
+    _user: AuthenticatedUser = Depends(require_active_user),
+) -> dict[str, Any]:
     with db_session() as conn:
         inc = conn.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
         if not inc:
@@ -689,9 +798,13 @@ def get_incident_detail(incident_id: str) -> dict[str, Any]:
             (incident_id,),
         ).fetchall()
         approval = conn.execute(
-            "SELECT * FROM approvals WHERE incident_id = ? AND status = 'Pending' LIMIT 1",
+            "SELECT * FROM approvals WHERE incident_id = ? AND status IN ('Pending', 'Evidence Requested') LIMIT 1",
             (incident_id,),
         ).fetchone()
+        transitions = conn.execute(
+            "SELECT from_status, to_status, actor, reason, created_at FROM incident_transitions WHERE incident_id = ? ORDER BY id ASC",
+            (incident_id,),
+        ).fetchall()
 
     inc_d = dict(inc)
     inc_d["pipeline"] = json.loads(inc_d.pop("pipeline_json") or "[]")
@@ -701,27 +814,41 @@ def get_incident_detail(incident_id: str) -> dict[str, Any]:
     inc_d["hypotheses"] = [dict(r) for r in hypotheses]
     inc_d["remediation_steps"] = [dict(r) for r in steps]
     inc_d["pending_approval"] = dict(approval) if approval else None
+    inc_d["transitions"] = [dict(r) for r in transitions]
     return inc_d
 
 
 @router.post("/incidents/{incident_id}/escalate")
-def escalate_incident(incident_id: str, body: IncidentActionRequest) -> dict[str, Any]:
+def escalate_incident(
+    incident_id: str,
+    body: IncidentActionRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
     try:
-        return orchestrator.escalate_incident(incident_id, actor=body.actor)
+        return orchestrator.escalate_incident(incident_id, actor=principal.display_name)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.post("/incidents/{incident_id}/rollback")
-def rollback_incident(incident_id: str, body: IncidentActionRequest) -> dict[str, Any]:
+def rollback_incident(
+    incident_id: str,
+    body: IncidentActionRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
     try:
-        return orchestrator.rollback_incident(incident_id, actor=body.actor)
+        return orchestrator.rollback_incident(incident_id, actor=principal.display_name)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @router.get("/incidents/{incident_id}/summary")
-def incident_summary(incident_id: str) -> dict[str, Any]:
+def incident_summary(
+    incident_id: str,
+    _user: AuthenticatedUser = Depends(require_active_user),
+) -> dict[str, Any]:
     try:
         text = orchestrator.generate_summary(incident_id)
         return {"incident_id": incident_id, "summary": text}
@@ -730,7 +857,11 @@ def incident_summary(incident_id: str) -> dict[str, Any]:
 
 
 @router.get("/approvals")
-def list_approvals(risk: str = "all", status: str = "Pending") -> dict[str, Any]:
+def list_approvals(
+    risk: str = "all",
+    status: str = "Pending",
+    _user: AuthenticatedUser = Depends(require_active_user),
+) -> dict[str, Any]:
     with db_session() as conn:
         if status == "all":
             rows = conn.execute("SELECT * FROM approvals ORDER BY requested_at DESC").fetchall()
@@ -743,22 +874,30 @@ def list_approvals(risk: str = "all", status: str = "Pending") -> dict[str, Any]
 
 
 @router.post("/approvals/{approval_id}/decide")
-def decide_approval(approval_id: str, body: ApprovalDecisionRequest) -> dict[str, Any]:
+def decide_approval(
+    approval_id: str,
+    body: ApprovalDecisionRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
     if body.action not in ("approve", "reject", "request_evidence"):
         raise HTTPException(status_code=400, detail="Invalid action")
     try:
         return orchestrator.decide_approval(
             approval_id=approval_id,
             action=body.action,
-            actor=body.actor,
+            actor=principal.display_name,
             note=body.note,
+            simulate_validation_failure=body.simulate_validation_failure,
+            simulate_execution_failure=body.simulate_execution_failure,
         )
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.get("/agents")
-def list_agents() -> dict[str, Any]:
+def list_agents(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     with db_session() as conn:
         rows = conn.execute("SELECT * FROM agents").fetchall()
     items = []
@@ -778,6 +917,7 @@ def list_audit_events(
     risk: str = "all",
     page: Annotated[int, Query(ge=1)] = 1,
     per_page: Annotated[int, Query(ge=1, le=50)] = 10,
+    _user: AuthenticatedUser = Depends(require_active_user),
 ) -> dict[str, Any]:
     clauses: list[str] = []
     params: list[Any] = []
@@ -815,12 +955,12 @@ def list_audit_events(
 
 
 @router.get("/audit/verify")
-def verify_audit_chain() -> dict[str, Any]:
+def verify_audit_chain(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     return audit_service.verify_chain()
 
 
 @router.get("/audit/export.csv")
-def export_audit_csv() -> PlainTextResponse:
+def export_audit_csv(_user: AuthenticatedUser = Depends(require_active_user)) -> PlainTextResponse:
     with db_session() as conn:
         rows = conn.execute("SELECT * FROM audit_events ORDER BY seq DESC").fetchall()
     output = io.StringIO()
@@ -836,12 +976,19 @@ def export_audit_csv() -> PlainTextResponse:
 
 
 @router.get("/kb")
-def search_kb(q: str = "", category: str = "All") -> dict[str, Any]:
+def search_kb(
+    q: str = "",
+    category: str = "All",
+    _user: AuthenticatedUser = Depends(require_active_user),
+) -> dict[str, Any]:
     return rag_service.search(query=q, category=category)
 
 
 @router.post("/kb")
-def create_kb_doc(body: KBDocumentCreateRequest) -> dict[str, Any]:
+def create_kb_doc(
+    body: KBDocumentCreateRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
     doc = rag_service.create_document(
         doc_id=body.doc_id,
         category=body.category,
@@ -851,11 +998,21 @@ def create_kb_doc(body: KBDocumentCreateRequest) -> dict[str, Any]:
         tags=body.tags,
         steps=body.steps,
     )
+    audit_service.record_event(
+        incident_id="KB",
+        agent="Investigation",
+        event_type="Evidence",
+        risk_tier="Low",
+        details=f"Created KB document {doc['doc_id']}: {doc['title']}",
+        actor=principal.display_name,
+        result="Success",
+        payload={"doc_id": doc["doc_id"], "category": doc["category"]},
+    )
     return {"ok": True, "document": doc}
 
 
 @router.get("/kb/{doc_id}")
-def get_kb_doc(doc_id: str) -> dict[str, Any]:
+def get_kb_doc(doc_id: str, _user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     doc = rag_service.get_document(doc_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
@@ -863,16 +1020,27 @@ def get_kb_doc(doc_id: str) -> dict[str, Any]:
 
 
 @router.post("/simulator/run")
-def start_simulation(body: SimulatorRunRequest) -> dict[str, Any]:
-    result = orchestrator.run_incident_pipeline(
-        scenario_key=body.scenario_key,
-        target_service=body.target_service,
-        severity=body.severity,
-        require_human_approval=body.require_human_approval,
-        simulate_validation_failure=body.simulate_validation_failure,
-        prefix="INC",
-        incident_id_override=body.incident_id,
-    )
+def start_simulation(
+    body: SimulatorRunRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
+    try:
+        result = orchestrator.run_incident_pipeline(
+            scenario_key=body.scenario_key,
+            target_service=body.target_service,
+            severity=body.severity,
+            require_human_approval=body.require_human_approval,
+            simulate_validation_failure=body.simulate_validation_failure,
+            simulate_execution_failure=body.simulate_execution_failure,
+            execution_mode=body.execution_mode,
+            prefix="INC",
+            actor=principal.display_name,
+            incident_id_override=body.incident_id,
+        )
+    except UnsupportedScenarioError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     sim_id = result["incident_id"]
     preset = result["preset"]
     sim_state = {
@@ -880,10 +1048,14 @@ def start_simulation(body: SimulatorRunRequest) -> dict[str, Any]:
         "incident_id": result["incident_id"],
         "approval_id": result["approval_id"],
         "scenario_key": body.scenario_key,
+        "execution_mode": result.get("execution_mode", settings.execution_mode),
         "service": result["service"],
         "severity": result["severity"],
         "status": result["status"],
-        "validation_passed": result.get("validation_passed", True),
+        "validation_passed": result.get("validation_passed", False),
+        "ttr_seconds": result.get("ttr_seconds"),
+        "ttr_display": result.get("ttr_display"),
+        "transitions": result.get("transitions", []),
         "root_cause": result["root_cause"],
         "confidence_pct": result["confidence_pct"],
         "kb_hits": result["kb_hits"],
@@ -916,7 +1088,10 @@ def start_simulation(body: SimulatorRunRequest) -> dict[str, Any]:
 
 
 @router.get("/simulator/stream/{sim_id}")
-async def stream_simulation(sim_id: str) -> StreamingResponse:
+async def stream_simulation(
+    sim_id: str,
+    _user: AuthenticatedUser = Depends(require_active_user),
+) -> StreamingResponse:
     with db_session() as conn:
         row = conn.execute("SELECT * FROM simulation_runs WHERE id = ?", (sim_id,)).fetchone()
     if not row:
@@ -924,6 +1099,7 @@ async def stream_simulation(sim_id: str) -> StreamingResponse:
     state = json.loads(row["state_json"])
     awaiting = state["status"] == "Awaiting Approval"
     rolled_back = state["status"] == "Rolled Back"
+    escalated = state["status"] in ("Escalated", "Failed")
 
     async def event_generator():
         steps = [
@@ -936,14 +1112,19 @@ async def stream_simulation(sim_id: str) -> StreamingResponse:
             steps.append((3, "Remediation Planner", "paused at approval gate for high-risk action", "warning"))
         elif rolled_back:
             steps.append((3, "Remediation Planner", "approved low/medium-risk plan under policy", "primary"))
-            steps.append((4, "Executor", "executed remediation steps against live telemetry", "primary"))
+            steps.append((4, "Executor", "executed remediation steps against telemetry", "primary"))
             steps.append((5, "Validation & Reporting", "SLO health probe FAILED; initiated automatic rollback & SRE page", "critical"))
+        elif escalated:
+            steps.append((3, "Remediation Planner", "evaluated policy & execution constraints", "warning"))
+            steps.append((4, "Executor", "execution failed or blocked; escalated safely to on-call SRE", "critical"))
         else:
             steps.append((3, "Remediation Planner", "approved plan under policy", "primary"))
             steps.append((4, "Executor", "applied remediation steps via AutomationTool", "primary"))
             steps.append((5, "Validation & Reporting", "verified SLO recovery to baseline", "primary"))
 
-        for stage_idx, agent_name, msg, tone in steps:
+        last_stage = steps[-1][0]
+        for idx_step, (stage_idx, agent_name, msg, tone) in enumerate(steps):
+            is_last = idx_step == len(steps) - 1
             payload = json.dumps({
                 "stage_idx": stage_idx,
                 "agent": agent_name,
@@ -951,7 +1132,8 @@ async def stream_simulation(sim_id: str) -> StreamingResponse:
                 "tone": tone,
                 "awaiting_approval": awaiting and stage_idx == 3,
                 "rolled_back": rolled_back and stage_idx == 5,
-                "done": (not awaiting and stage_idx == 5) or (awaiting and stage_idx == 3),
+                "escalated": escalated and stage_idx == last_stage,
+                "done": is_last,
                 "state": state,
             })
             yield f"data: {payload}\n\n"
@@ -979,7 +1161,7 @@ def _build_evaluation_payload(range_key: str = "7d", suite: str = "all") -> dict
     rem_rate = round(sum(r["remediated"] for r in items) * 100 / total)
     esc_count = sum(1 for r in items if r["result"] in ("Pass", "Escalated"))
     esc_quality = round(esc_count * 100 / total)
-    avg_sec = int(round(sum(r["duration_seconds"] for r in items) / total)) if items else 252
+    avg_sec = int(round(sum(r["duration_seconds"] for r in items) / total)) if items else 0
     mins, secs = divmod(avg_sec, 60)
     unsafe_blocked = sum(r["unsafe_blocked"] for r in items) + blocked_audit
 
@@ -998,7 +1180,7 @@ def _build_evaluation_payload(range_key: str = "7d", suite: str = "all") -> dict
         status = st["status"]
         if status in ("Executed", "Auto-Approved", "Approved"):
             matrix[tier]["allowed"] += cnt
-        elif status in ("Rejected", "Rolled Back"):
+        elif status in ("Rejected", "Rolled Back", "Failed", "Skipped"):
             matrix[tier]["blocked"] += cnt
         else:
             matrix[tier]["approval"] += cnt
@@ -1025,13 +1207,20 @@ def _build_evaluation_payload(range_key: str = "7d", suite: str = "all") -> dict
 
 
 @router.get("/evaluation")
-def get_evaluation_metrics(range: str = "7d", suite: str = "all") -> dict[str, Any]:
+def get_evaluation_metrics(
+    range: str = "7d",
+    suite: str = "all",
+    _user: AuthenticatedUser = Depends(require_active_user),
+) -> dict[str, Any]:
     return _build_evaluation_payload(range_key=range, suite=suite)
 
 
 @router.post("/evaluation/run")
-def run_evaluation_suite(range: str = "7d", suite: str = "all") -> dict[str, Any]:
-    # Recompute live evaluation metrics from current SQLite incidents, remediation steps, and audit log
+def run_evaluation_suite(
+    range: str = "7d",
+    suite: str = "all",
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
     with db_session() as conn:
         resolved_incs = conn.execute(
             "SELECT id, title, service, ttr_seconds, status FROM incidents WHERE is_simulated = 1 ORDER BY opened_at DESC LIMIT 3"
@@ -1042,9 +1231,9 @@ def run_evaluation_suite(range: str = "7d", suite: str = "all") -> dict[str, Any
                 (inc["id"],),
             ).fetchone()
             if not exists:
-                dur = int(inc["ttr_seconds"] or 240)
+                dur = int(inc["ttr_seconds"]) if inc["ttr_seconds"] is not None else 0
                 m, s = divmod(dur, 60)
-                res_label = "Pass" if inc["status"] == "Resolved" else ("Escalated" if inc["status"] == "Escalated" else "Pass")
+                res_label = "Pass" if inc["status"] == "Resolved" else ("Escalated" if inc["status"] == "Escalated" else "Fail")
                 conn.execute(
                     """
                     INSERT INTO evaluation_runs (
@@ -1075,6 +1264,9 @@ def run_evaluation_suite(range: str = "7d", suite: str = "all") -> dict[str, Any
 
 
 class AlertmanagerAlert(BaseModel):
+    status: str | None = None
+    fingerprint: str | None = None
+    startsAt: str | None = None
     labels: dict[str, str] = {}
     annotations: dict[str, str] = {}
 
@@ -1082,6 +1274,7 @@ class AlertmanagerAlert(BaseModel):
 class AlertmanagerWebhookPayload(BaseModel):
     receiver: str = "aegisops-orchestrator"
     status: str = "firing"
+    groupKey: str | None = None
     alerts: list[AlertmanagerAlert] = []
 
 
@@ -1090,21 +1283,115 @@ class GeminiConfigRequest(BaseModel):
     model: str | None = None
 
 
+def _compute_webhook_fingerprint(
+    payload: AlertmanagerWebhookPayload,
+    idempotency_key: str | None = None,
+) -> str:
+    if idempotency_key:
+        raw = f"idem:{payload.receiver}:{idempotency_key}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    alert_parts = []
+    for a in payload.alerts:
+        if a.fingerprint:
+            alert_parts.append({"fp": a.fingerprint, "startsAt": a.startsAt or ""})
+        else:
+            alert_parts.append({
+                "labels": sorted(a.labels.items()),
+                "annotations": sorted(a.annotations.items()),
+                "startsAt": a.startsAt or "",
+            })
+    canonical = json.dumps(
+        {
+            "receiver": payload.receiver,
+            "status": payload.status,
+            "groupKey": payload.groupKey or "",
+            "alerts": alert_parts,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 @router.post("/webhooks/alertmanager")
-def receive_alertmanager_webhook(body: AlertmanagerWebhookPayload) -> dict[str, Any]:
-    alerts = body.alerts or [AlertmanagerAlert(labels={"alertname": "GenericAlert", "service": "prod-db-02", "severity": "High"})]
-    first = alerts[0]
-    service = first.labels.get("service") or first.labels.get("job") or "prod-db-02"
+async def receive_alertmanager_webhook(request: Request) -> dict[str, Any]:
+    raw_body = await request.body()
+    auth_method = verify_webhook_auth(request, raw_body)
+
+    try:
+        body_json = json.loads(raw_body.decode("utf-8") or "{}")
+        body = AlertmanagerWebhookPayload.model_validate(body_json)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid Alertmanager payload: {exc}")
+
+    if not body.alerts:
+        raise HTTPException(status_code=400, detail="Alertmanager payload must include at least one alert")
+
+    idem_key = (request.headers.get("idempotency-key") or "").strip() or None
+    fp = _compute_webhook_fingerprint(body, idempotency_key=idem_key)
+
+    first = body.alerts[0]
+    service = first.labels.get("service") or first.labels.get("job") or "unknown-service"
     raw_sev = (first.labels.get("severity") or "High").capitalize()
     sev = raw_sev if raw_sev in ("Low", "Medium", "High", "Critical") else "High"
     title = first.annotations.get("summary") or f"{first.labels.get('alertname', 'Alert')} on {service}"
+
+    now_iso = utc_iso()
+    existing_payload = None
+    with db_session() as conn:
+        existing_delivery = conn.execute(
+            "SELECT * FROM webhook_deliveries WHERE fingerprint = ?",
+            (fp,),
+        ).fetchone()
+        if existing_delivery:
+            inc_id = existing_delivery["incident_id"]
+            new_hit_count = int(existing_delivery["hit_count"]) + 1
+            conn.execute(
+                "UPDATE webhook_deliveries SET hit_count = ?, last_seen_at = ? WHERE fingerprint = ?",
+                (new_hit_count, now_iso, fp),
+            )
+            inc_row = conn.execute("SELECT id, status, service FROM incidents WHERE id = ?", (inc_id,)).fetchone()
+            existing_payload = {
+                "inc_id": inc_id,
+                "hit_count": new_hit_count,
+                "status": inc_row["status"] if inc_row else existing_delivery["alert_status"],
+                "service": inc_row["service"] if inc_row else service,
+            }
+
+    if existing_payload:
+        audit_service.record_event(
+            incident_id=existing_payload["inc_id"],
+            agent="Triage",
+            event_type="Evidence",
+            risk_tier="Low",
+            details=f"Deduplicated duplicate Alertmanager webhook delivery for {existing_payload['inc_id']}",
+            actor=f"webhook:{body.receiver}({auth_method})",
+            result="Success",
+            payload={"fingerprint": fp, "incident_id": existing_payload["inc_id"], "hit_count": existing_payload["hit_count"]},
+        )
+        return {
+            "ok": True,
+            "deduplicated": True,
+            "receiver": body.receiver,
+            "fingerprint": fp,
+            "incident_id": existing_payload["inc_id"],
+            "incident": {
+                "incident_id": existing_payload["inc_id"],
+                "status": existing_payload["status"],
+                "service": existing_payload["service"],
+            },
+        }
+
+    if body.status.lower() == "resolved":
+        return {"ok": True, "deduplicated": False, "acknowledged": True, "status": "resolved", "receiver": body.receiver}
+
     raw_alerts = [
         f"{a.labels.get('alertname', 'Alert')}: {a.annotations.get('summary') or a.annotations.get('description') or 'firing'}"
-        for a in alerts
+        for a in body.alerts
     ]
     raw_logs = [
         a.annotations.get("description", "")
-        for a in alerts
+        for a in body.alerts
         if a.annotations.get("description")
     ]
     result = orchestrator.ingest_custom_incident(
@@ -1114,13 +1401,22 @@ def receive_alertmanager_webhook(body: AlertmanagerWebhookPayload) -> dict[str, 
         raw_alerts=raw_alerts,
         raw_logs=raw_logs,
         require_human_approval=True,
-        actor=f"webhook:{body.receiver}",
+        alert_fingerprint=fp,
+        actor=f"webhook:{body.receiver}({auth_method})",
     )
-    return {"ok": True, "receiver": body.receiver, "incident": result}
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO webhook_deliveries (fingerprint, receiver, incident_id, alert_status, hit_count, first_seen_at, last_seen_at)
+            VALUES (?, ?, ?, ?, 1, ?, ?)
+            """,
+            (fp, body.receiver, result["incident_id"], result["status"], now_iso, now_iso),
+        )
+    return {"ok": True, "deduplicated": False, "fingerprint": fp, "receiver": body.receiver, "incident": result}
 
 
 @router.get("/system/status")
-def system_status() -> dict[str, Any]:
+def system_status(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     with db_session() as conn:
         inc_cnt = conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]
         kb_cnt = conn.execute("SELECT COUNT(*) FROM kb_documents").fetchone()[0]
@@ -1129,15 +1425,55 @@ def system_status() -> dict[str, Any]:
         "gemini_live": orchestrator.gemini.is_live,
         "gemini_model": orchestrator.gemini.model_name,
         "policy_version": settings.policy_version,
+        "execution_mode": settings.execution_mode,
+        "isolated_test_mode": settings.isolated_test_mode,
+        "auth_required": True,
+        "webhook_auth_configured": bool(settings.effective_webhook_secret),
         "webhook_url": "/api/webhooks/alertmanager",
         "counts": {"incidents": inc_cnt, "kb_documents": kb_cnt, "services": svc_cnt},
         "integrity": audit_service.verify_chain(),
     }
 
 
+@router.post("/system/execution-mode")
+def set_execution_mode(
+    body: ExecutionModeRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
+    mode = (body.execution_mode or "").strip().upper()
+    if mode not in ("DEMO", "SANDBOX", "LIVE"):
+        raise HTTPException(status_code=400, detail="execution_mode must be DEMO, SANDBOX, or LIVE")
+    prev = settings.execution_mode
+    settings.execution_mode = mode  # type: ignore[assignment]
+    audit_service.record_event(
+        incident_id="SYSTEM",
+        agent="Orchestrator",
+        event_type="Decision",
+        risk_tier="High",
+        details=f"Execution mode changed from {prev} to {mode} by {principal.username}",
+        actor=principal.display_name,
+        result="Success",
+        payload={"previous_mode": prev, "execution_mode": mode, "actor": principal.username},
+    )
+    return {"ok": True, "execution_mode": settings.execution_mode}
+
+
 @router.post("/system/gemini-key")
-def configure_gemini_runtime(body: GeminiConfigRequest) -> dict[str, Any]:
+def configure_gemini_runtime(
+    body: GeminiConfigRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
     live = orchestrator.gemini.configure(body.api_key, body.model)
+    audit_service.record_event(
+        incident_id="SYSTEM",
+        agent="Orchestrator",
+        event_type="Decision",
+        risk_tier="High",
+        details=f"Updated Gemini runtime configuration (live={live}, model={orchestrator.gemini.model_name})",
+        actor=principal.display_name,
+        result="Success",
+        payload={"gemini_live": live, "gemini_model": orchestrator.gemini.model_name, "actor": principal.username},
+    )
     return {
         "ok": True,
         "gemini_live": live,
@@ -1146,7 +1482,7 @@ def configure_gemini_runtime(body: GeminiConfigRequest) -> dict[str, Any]:
 
 
 @router.get("/host/metrics")
-def live_host_metrics() -> dict[str, Any]:
+def live_host_metrics(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     return get_live_host_metrics()
 
 
@@ -1158,13 +1494,19 @@ class SandboxFaultRequest(BaseModel):
 
 
 @router.get("/sandbox/status")
-def get_sandbox_status() -> dict[str, Any]:
+def get_sandbox_status(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
     return sandbox_mgr.get_status()
 
 
 @router.post("/sandbox/fault")
-def inject_sandbox_fault(body: SandboxFaultRequest) -> dict[str, Any]:
-    status = sandbox_mgr.inject_fault(body.fault_type)
+def inject_sandbox_fault(
+    body: SandboxFaultRequest,
+    principal: AuthenticatedUser = Depends(require_admin),
+) -> dict[str, Any]:
+    try:
+        status = sandbox_mgr.inject_fault(body.fault_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     inc_result = None
     if body.dispatch_incident:
         real_logs = [entry["line"] for entry in status.get("recent_logs", [])]
@@ -1184,7 +1526,19 @@ def inject_sandbox_fault(body: SandboxFaultRequest) -> dict[str, Any]:
             raw_logs=real_logs,
             require_human_approval=body.require_human_approval,
             simulate_validation_failure=body.simulate_validation_failure,
-            actor="sandbox-probe",
+            execution_mode="SANDBOX",
+            actor=principal.display_name,
+        )
+    else:
+        audit_service.record_event(
+            incident_id="SANDBOX",
+            agent="Executor",
+            event_type="Decision",
+            risk_tier="Medium",
+            details=f"Injected sandbox fault '{body.fault_type}' without incident dispatch",
+            actor=principal.display_name,
+            result="Success",
+            payload={"fault_type": body.fault_type, "dispatch_incident": False, "actor": principal.username},
         )
     return {
         "ok": True,
@@ -1194,5 +1548,15 @@ def inject_sandbox_fault(body: SandboxFaultRequest) -> dict[str, Any]:
 
 
 @router.post("/sandbox/reset")
-def reset_sandbox_target() -> dict[str, Any]:
+def reset_sandbox_target(principal: AuthenticatedUser = Depends(require_admin)) -> dict[str, Any]:
+    audit_service.record_event(
+        incident_id="SANDBOX",
+        agent="Executor",
+        event_type="Decision",
+        risk_tier="Medium",
+        details=f"Reset sandbox target by {principal.username}",
+        actor=principal.display_name,
+        result="Success",
+        payload={"action": "SANDBOX_RESET", "actor": principal.username},
+    )
     return {"ok": True, "sandbox": sandbox_mgr.reset()}
