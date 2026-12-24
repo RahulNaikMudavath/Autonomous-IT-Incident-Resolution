@@ -91,7 +91,11 @@ class SandboxTargetManager:
     """Safe, isolated on-disk sandbox target for real log reading, file purge, scaling, and rollback."""
 
     def __init__(self, root_dir: Path | None = None) -> None:
-        self.root = root_dir or (BASE_DIR / "backend" / "sandbox_target")
+        default_root = (BASE_DIR / "backend" / "sandbox_target").resolve()
+        candidate = (root_dir or default_root).resolve()
+        if root_dir is None and candidate != default_root:
+            raise ValueError("SandboxTargetManager root must stay within backend/sandbox_target")
+        self.root = candidate
         self.logs_dir = self.root / "logs"
         self.backups_dir = self.root / "backups"
         self.state_file = self.root / "state.json"
@@ -130,6 +134,8 @@ class SandboxTargetManager:
             f.write(f"{_utc_now()} [sandbox-target] {level} {message}\n")
 
     def inject_fault(self, fault_type: str = "disk-full") -> dict[str, Any]:
+        if fault_type not in ("disk-full", "cpu-spike", "service-crash"):
+            raise ValueError(f"Unsupported sandbox fault type: {fault_type}")
         self.ensure_initialized()
         state = self._read_state()
         if fault_type == "disk-full":
