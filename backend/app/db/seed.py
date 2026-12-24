@@ -112,6 +112,8 @@ def seed_database(force: bool = False) -> None:
                 return
 
         for table in [
+            "webhook_deliveries",
+            "incident_transitions",
             "service_telemetry",
             "notifications",
             "timeline_events",
