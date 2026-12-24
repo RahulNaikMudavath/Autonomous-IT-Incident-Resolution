@@ -1,9 +1,13 @@
-import json
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from datetime import datetime, timezone
+import json
+import time
 from typing import Any
 
+from backend.app.config import settings
 from backend.app.db.database import db_session
 from backend.app.services.host_telemetry import SandboxTargetManager
+from backend.app.services.policy import TOOL_POLICY_CATALOG
 
 
 def _utc_now() -> str:
@@ -17,7 +21,6 @@ class MonitoringTool:
         with db_session() as conn:
             row = conn.execute("SELECT * FROM service_telemetry WHERE service = ?", (service,)).fetchone()
             if not row:
-                # Lazily register new service discovered from custom alert payload
                 now = _utc_now()
                 conn.execute(
                     """
@@ -57,7 +60,7 @@ class MonitoringTool:
             lat = max(lat, 42)
         if "cpu" in hint or "load" in hint or "thread" in hint:
             cpu = max(cpu, 96.0)
-        if "crash" in hint or "502" in hint or "error" in hint or "deploy" in hint:
+        if "crash" in hint or "502" in hint or "503" in hint or "5xx" in hint or "error_rate" in hint or "error rate" in hint or "panic" in hint or "deploy" in hint:
             err = max(err, 14.2)
             lat = max(lat, 480)
         if "tls" in hint or "ssl" in hint or "cert" in hint:
@@ -155,14 +158,21 @@ class TicketingTool:
 
 
 class AutomationTool:
-    """Safe policy-gated automation script executor with pre-change snapshots & rollback."""
+    """Safe policy-gated automation script executor with pre-change snapshots, timeouts, and rollback."""
 
     def __init__(self, monitoring: MonitoringTool) -> None:
         self.monitoring = monitoring
         self.sandbox = SandboxTargetManager()
 
-    def capture_snapshot(self, service: str) -> dict[str, Any]:
-        if service == "sandbox-target":
+    def _validate_mode(self, execution_mode: str) -> str:
+        mode = (execution_mode or settings.execution_mode or "DEMO").strip().upper()
+        if mode not in ("DEMO", "SANDBOX", "LIVE"):
+            raise ValueError(f"Invalid execution_mode '{execution_mode}'")
+        return mode
+
+    def capture_snapshot(self, service: str, execution_mode: str = "DEMO") -> dict[str, Any]:
+        mode = self._validate_mode(execution_mode)
+        if mode == "SANDBOX" and service == "sandbox-target":
             self.sandbox.capture_snapshot()
         m = self.monitoring.get_metrics(service)
         snap = {
@@ -181,11 +191,50 @@ class AutomationTool:
             )
         return snap
 
-    def execute_tool(self, tool_name: str, service: str) -> dict[str, Any]:
-        """Execute an approved automation tool against service_telemetry with pre-change snapshot."""
+    def has_verified_rollback(self, service: str, step: dict[str, Any], execution_mode: str = "DEMO") -> bool:
+        mode = self._validate_mode(execution_mode)
+        if mode == "LIVE":
+            return False
+        tool_name = str(step.get("tool_name") or "")
+        meta = TOOL_POLICY_CATALOG.get(tool_name)
+        if not meta or not meta.get("rollback_supported", False):
+            return False
+        spec = str(step.get("rollback_spec") or "").strip().lower()
+        if not spec or any(
+            token in spec for token in ("none", "n/a", "no rollback", "unverified", "manual only", "irreversible")
+        ):
+            return False
         m = self.monitoring.get_metrics(service)
         if not m.get("snapshot"):
-            self.capture_snapshot(service)
+            return False
+        if mode == "SANDBOX" and service == "sandbox-target":
+            return (self.sandbox.backups_dir / "state.backup.json").exists()
+        return True
+
+    def _run_tool_impl(
+        self,
+        tool_name: str,
+        service: str,
+        mode: str,
+        simulate_error: str | None = None,
+    ) -> dict[str, Any]:
+        if simulate_error == "timeout":
+            time.sleep(0.05)
+        elif simulate_error:
+            raise RuntimeError(f"Execution failed for {tool_name} on {service}: {simulate_error}")
+
+        meta = TOOL_POLICY_CATALOG.get(tool_name)
+        if meta is None:
+            raise ValueError(f"Tool '{tool_name}' is not in policy catalog")
+
+        if mode == "LIVE" and not meta.get("read_only", False):
+            raise PermissionError(
+                f"LIVE infrastructure execution is disabled for '{tool_name}' on {service}; escalating to human SRE"
+            )
+
+        m = self.monitoring.get_metrics(service)
+        if not m.get("snapshot"):
+            self.capture_snapshot(service, execution_mode=mode)
 
         cpu, disk, err, lat, tls, replicas = (
             float(m["cpu_pct"]),
@@ -245,13 +294,41 @@ class AutomationTool:
                 """,
                 (cpu, disk, err, lat, tls, replicas, _utc_now(), service),
             )
-        if service == "sandbox-target":
+        if mode == "SANDBOX" and service == "sandbox-target":
             summary = self.sandbox.execute_action(tool_name)
-        return {"tool": tool_name, "service": service, "output": summary, "metrics": self.monitoring.get_metrics(service)}
+        return {"tool": tool_name, "service": service, "execution_mode": mode, "output": summary, "metrics": self.monitoring.get_metrics(service)}
 
-    def rollback_service(self, service: str) -> dict[str, Any]:
-        """Restore pre-change snapshot metrics when validation fails or operator initiates rollback."""
-        if service == "sandbox-target":
+    def execute_tool(
+        self,
+        tool_name: str,
+        service: str,
+        execution_mode: str = "DEMO",
+        timeout_seconds: float | None = None,
+        simulate_error: str | None = None,
+    ) -> dict[str, Any]:
+        """Execute an approved automation tool with timeout protection and execution mode isolation."""
+        mode = self._validate_mode(execution_mode)
+        timeout = float(timeout_seconds if timeout_seconds is not None else settings.execution_timeout_seconds)
+        if timeout <= 0:
+            raise TimeoutError(f"Execution timed out for '{tool_name}' on {service} (timeout={timeout}s)")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(self._run_tool_impl, tool_name, service, mode, simulate_error)
+            try:
+                return future.result(timeout=timeout)
+            except FutureTimeoutError as exc:
+                raise TimeoutError(
+                    f"Tool '{tool_name}' timed out after {timeout:.2f}s on {service}"
+                ) from exc
+
+    def rollback_service(self, service: str, execution_mode: str = "DEMO") -> dict[str, Any]:
+        """Restore pre-change snapshot metrics when validation/execution fails or operator initiates rollback."""
+        mode = self._validate_mode(execution_mode)
+        if mode == "LIVE":
+            raise PermissionError(
+                f"LIVE rollback execution is disabled on {service}; escalating to human SRE"
+            )
+        if mode == "SANDBOX" and service == "sandbox-target":
             self.sandbox.rollback()
         m = self.monitoring.get_metrics(service)
         snap = m.get("snapshot")
@@ -277,6 +354,7 @@ class AutomationTool:
                 )
         return {
             "service": service,
+            "execution_mode": mode,
             "restored": bool(snap),
             "metrics": self.monitoring.get_metrics(service),
         }
