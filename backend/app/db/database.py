@@ -1,13 +1,12 @@
+from contextlib import contextmanager
 import hashlib
 import json
-import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
+import sqlite3
 from typing import Iterator
 
 from backend.app.config import settings
-
-SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+from backend.app.db.migrations import run_all_migrations
 
 
 def get_db_path() -> Path:
@@ -36,36 +35,13 @@ def db_session() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def run_migrations(conn: sqlite3.Connection) -> None:
+    run_all_migrations(conn)
+
+
 def init_db() -> None:
-    schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     with db_session() as conn:
-        cols = {
-            r["name"]
-            for r in conn.execute("PRAGMA table_info(incidents)").fetchall()
-        }
-        has_notif = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='notifications'"
-        ).fetchone()
-        has_telemetry = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='service_telemetry'"
-        ).fetchone()
-        if (cols and "date_bucket" not in cols) or (cols and not has_notif) or (cols and not has_telemetry):
-            for tbl in (
-                "service_telemetry",
-                "notifications",
-                "timeline_events",
-                "hypotheses",
-                "remediation_steps",
-                "approvals",
-                "audit_events",
-                "kb_documents",
-                "agents",
-                "simulation_runs",
-                "evaluation_runs",
-                "incidents",
-            ):
-                conn.execute(f"DROP TABLE IF EXISTS {tbl}")
-        conn.executescript(schema_sql)
+        run_all_migrations(conn)
 
 
 def compute_event_hash(
