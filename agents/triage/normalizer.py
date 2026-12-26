@@ -384,11 +384,15 @@ def merge_with_authoritative_incident(
     warnings = list(normalized.normalization_warnings)
     metadata = dict(normalized.metadata)
     protected: list[str] = ["incident_id", "status"]
+    supplemental: dict[str, Any] = {}
 
     db_id = str(db_incident["id"])
     db_status = normalize_inline_text(db_incident.get("status"), max_len=64)
     db_service = normalize_inline_text(db_incident.get("service"), max_len=128)
     db_title = normalize_inline_text(db_incident.get("title"), max_len=500)
+    db_description = normalize_multiline_text(
+        db_incident.get("summary_text") or "", max_len=16000
+    )
     db_severity = normalize_reported_severity(db_incident.get("severity"))
     db_opened_at = normalize_timestamp_utc(
         db_incident.get("opened_at"), field_name="db.opened_at", warnings=warnings
@@ -405,49 +409,65 @@ def merge_with_authoritative_incident(
         )
 
     effective_status = db_status or normalized.status
-    effective_service = normalized.service
     effective_title = normalized.title
+    effective_description = normalized.description
+    effective_service = normalized.service
     effective_severity = normalized.reported_severity
     effective_occurred_at = normalized.occurred_at
 
+    # Always protect core persisted database fields across all sources when DB has them.
+    if db_title:
+        protected.append("title")
+        if normalized.title and normalized.title != db_title:
+            if normalized.source != "database":
+                supplemental["title"] = sanitize_payload(normalized.title)
+                warnings.append(
+                    "Trusted database field 'title' was preserved over conflicting request payload value."
+                )
+        effective_title = db_title
+
+    if db_description:
+        protected.append("description")
+        if normalized.description and normalized.description != db_description:
+            if normalized.source != "database":
+                supplemental["description"] = sanitize_payload(normalized.description)
+                warnings.append(
+                    "Trusted database field 'description' was preserved over conflicting request payload value."
+                )
+        effective_description = db_description
+
+    if db_service:
+        protected.append("service")
+        if normalized.service and normalized.service != db_service:
+            if normalized.source != "database":
+                supplemental["service"] = sanitize_payload(normalized.service)
+                warnings.append(
+                    "Trusted database field 'service' was preserved over conflicting request payload value."
+                )
+        effective_service = db_service
+
+    if db_severity is not None:
+        protected.append("reported_severity")
+        if normalized.reported_severity and normalized.reported_severity != db_severity:
+            if normalized.source != "database":
+                supplemental["reported_severity"] = normalized.reported_severity
+                warnings.append(
+                    "Trusted database field 'reported_severity' was preserved over conflicting request payload value."
+                )
+        effective_severity = db_severity
+
     if normalized.source == "database":
-        if db_title:
-            effective_title = db_title
-            protected.append("title")
-        if db_service:
-            effective_service = db_service
-            protected.append("service")
-        if db_severity is not None:
-            effective_severity = db_severity
-            protected.append("reported_severity")
         if db_opened_at is not None:
             effective_occurred_at = db_opened_at
             protected.append("occurred_at")
     else:
-        # For non-DB ingestion events attached to an existing incident,
-        # fill missing values from DB and protect authoritative status/severity/service
-        # if the caller tries to contradict DB authority on the record.
-        if normalized.service and db_service and normalized.service != db_service:
-            warnings.append(
-                "Trusted database field 'service' was preserved over conflicting request payload value."
-            )
-            effective_service = db_service
-            protected.append("service")
-        elif not effective_service and db_service:
-            effective_service = db_service
-
-        if normalized.reported_severity and db_severity and normalized.reported_severity != db_severity:
-            warnings.append(
-                "Trusted database field 'reported_severity' was preserved over conflicting request payload value."
-            )
-            effective_severity = db_severity
-            protected.append("reported_severity")
-        elif effective_severity is None and db_severity is not None:
-            effective_severity = db_severity
-
         if effective_occurred_at is None and db_opened_at is not None:
             effective_occurred_at = db_opened_at
+        if db_opened_at is not None:
+            metadata["db_opened_at"] = db_opened_at
 
+    if supplemental:
+        metadata["supplemental_payload"] = sort_mapping_deterministically(supplemental)
     metadata["authoritative_db_fields"] = sorted(set(protected))
     metadata["incident_record_loaded"] = True
     if db_incident.get("execution_mode"):
@@ -463,6 +483,7 @@ def merge_with_authoritative_incident(
             "incident_id": db_id,
             "source_event_id": source_event_id,
             "title": effective_title,
+            "description": effective_description,
             "service": effective_service,
             "reported_severity": effective_severity,
             "status": effective_status,

@@ -90,7 +90,7 @@ class NormalizedIncident(BaseModel):
 
 
 class TriageResultPayload(BaseModel):
-    """Standardized result payload for Step 1.2 (backward-compatible with Step 1.1)."""
+    """Standardized result payload for Step 1.3 (backward-compatible with 1.1 & 1.2)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -99,7 +99,7 @@ class TriageResultPayload(BaseModel):
     normalized_incident: NormalizedIncident | None = None
     normalization_warnings: list[str] = Field(default_factory=list)
     triage_status: Literal["not_implemented"] = "not_implemented"
-    classification: None = None
+    classification: Any | None = None
     severity: None = None
     priority: None = None
     correlated_incident_ids: list[str] = Field(default_factory=list)
