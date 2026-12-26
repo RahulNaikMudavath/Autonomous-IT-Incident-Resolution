@@ -1,5 +1,8 @@
+import os
 from pathlib import Path
 import secrets
+import threading
+import time
 from typing import Literal
 
 from pydantic import field_validator
@@ -8,6 +11,60 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 ExecutionMode = Literal["DEMO", "SANDBOX", "LIVE"]
+_JWT_SECRET_CACHE_LOCK = threading.Lock()
+_JWT_SECRET_CACHE: dict[Path, str] = {}
+
+
+def _load_or_create_shared_jwt_secret(secret_path: Path) -> str:
+    """Persist and share a fallback JWT signing secret next to the database."""
+    resolved = secret_path.resolve()
+    with _JWT_SECRET_CACHE_LOCK:
+        cached = _JWT_SECRET_CACHE.get(resolved)
+        if cached:
+            return cached
+
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    secret_value: str | None = None
+    for _ in range(10):
+        try:
+            fd = os.open(str(resolved), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            try:
+                existing = resolved.read_text(encoding="utf-8").strip()
+            except OSError:
+                time.sleep(0.01)
+                continue
+            if existing:
+                secret_value = existing
+                break
+            time.sleep(0.01)
+            continue
+        else:
+            generated = secrets.token_urlsafe(48)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(generated)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except Exception:
+                try:
+                    resolved.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            secret_value = generated
+            break
+
+    if not secret_value:
+        existing = resolved.read_text(encoding="utf-8").strip()
+        if existing:
+            secret_value = existing
+        else:
+            raise RuntimeError(f"Failed to initialize shared JWT secret at {resolved}")
+
+    with _JWT_SECRET_CACHE_LOCK:
+        _JWT_SECRET_CACHE[resolved] = secret_value
+    return secret_value
 
 
 class Settings(BaseSettings):
@@ -81,7 +138,11 @@ class Settings(BaseSettings):
 
     @property
     def effective_jwt_secret(self) -> str:
-        return self.auth_jwt_secret or self.auth_secret
+        configured = (self.auth_jwt_secret or self.auth_secret).strip()
+        if configured:
+            return configured
+        secret_path = Path(self.database_path).resolve().parent / ".jwt_secret"
+        return _load_or_create_shared_jwt_secret(secret_path)
 
     @property
     def effective_webhook_secret(self) -> str:
@@ -97,7 +158,7 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-if not settings.auth_jwt_secret:
-    settings.auth_jwt_secret = settings.auth_secret or secrets.token_urlsafe(48)
-if not settings.auth_secret:
+if settings.auth_jwt_secret and not settings.auth_secret:
     settings.auth_secret = settings.auth_jwt_secret
+elif settings.auth_secret and not settings.auth_jwt_secret:
+    settings.auth_jwt_secret = settings.auth_secret

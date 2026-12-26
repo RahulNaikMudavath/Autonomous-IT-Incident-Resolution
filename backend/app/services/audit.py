@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from backend.app.db.database import compute_event_hash, db_session
+from backend.app.db.database import compute_event_hash, db_session, get_connection
 
 
 _SENSITIVE_AUDIT_KEYS = {
@@ -65,7 +65,11 @@ class AuditService:
         ts = timestamp_utc or utc_hms()
         sanitized_payload = _sanitize_payload(dict(payload))
 
-        with db_session() as conn:
+        conn = get_connection()
+        prev_isolation = conn.isolation_level
+        try:
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE;")
             last = conn.execute(
                 "SELECT seq, event_hash FROM audit_events ORDER BY seq DESC LIMIT 1"
             ).fetchone()
@@ -110,20 +114,29 @@ class AuditService:
                     event_hash,
                 ),
             )
-            return {
-                "event_id": event_id,
-                "timestamp_utc": ts,
-                "incident_id": incident_id,
-                "agent": agent,
-                "event_type": event_type,
-                "risk_tier": risk_tier,
-                "details": details,
-                "actor": actor,
-                "result": result,
-                "payload": sanitized_payload,
-                "prev_hash": prev_hash,
-                "event_hash": event_hash,
-            }
+            conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.isolation_level = prev_isolation
+            conn.close()
+
+        return {
+            "event_id": event_id,
+            "timestamp_utc": ts,
+            "incident_id": incident_id,
+            "agent": agent,
+            "event_type": event_type,
+            "risk_tier": risk_tier,
+            "details": details,
+            "actor": actor,
+            "result": result,
+            "payload": sanitized_payload,
+            "prev_hash": prev_hash,
+            "event_hash": event_hash,
+        }
 
     def record_security_event(
         self,

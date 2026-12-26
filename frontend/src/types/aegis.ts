@@ -1,11 +1,39 @@
+import type { UserRole } from './auth';
+export type { UserRole };
+
 export type Severity = 'Low' | 'Medium' | 'High' | 'Critical';
+
+export type ExecutionMode = 'DEMO' | 'SANDBOX' | 'LIVE';
+
+export type AuthRole = UserRole;
+
+export interface AuthUser {
+  id: string;
+  full_name: string;
+  email: string;
+  role: UserRole;
+  is_active: boolean;
+  must_change_password: boolean;
+}
+
+export interface IncidentTransition {
+  from_status?: string | null;
+  to_status: string;
+  reason: string;
+  actor: string;
+  created_utc: string;
+}
 
 export type IncidentStatus =
   | 'Investigating'
   | 'Awaiting Approval'
+  | 'Approved'
+  | 'Executing'
+  | 'Validating'
   | 'Resolved'
   | 'Rolled Back'
-  | 'Escalated';
+  | 'Escalated'
+  | 'Failed';
 
 export type AgentRoleId =
   | 'orchestrator'
@@ -19,6 +47,14 @@ export type RiskTier = 'Low' | 'Medium' | 'High';
 
 export type RoutePath =
   | 'landing'
+  | 'login'
+  | 'forgot-password'
+  | 'reset-password'
+  | 'change-password'
+  | 'users'
+  | 'profile'
+  | 'sessions'
+  | 'unauthorized'
   | 'dashboard'
   | 'incidents'
   | 'incident-detail'
@@ -111,6 +147,9 @@ export interface Incident {
   openedUtc: string;
   openedTimestamp: string;
   needsApproval?: boolean;
+  executionMode?: ExecutionMode;
+  ttrSeconds?: number | null;
+  transitions?: IncidentTransition[];
   dateBucket: '24h' | '7d' | '30d';
   pipeline: PipelineStep[];
   timeline: TimelineEntry[];

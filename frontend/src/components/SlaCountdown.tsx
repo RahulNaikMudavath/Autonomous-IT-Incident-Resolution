@@ -23,13 +23,23 @@ function parseIncidentTimestampMs(ts: string): number {
 function parseTtrSeconds(ttr: string): number | null {
   if (!ttr || ttr === '—') return null;
   let total = 0;
+  let matched = false;
   const h = ttr.match(/(\d+)\s*h/);
   const m = ttr.match(/(\d+)\s*m/);
   const s = ttr.match(/(\d+)\s*s/);
-  if (h) total += Number(h[1]) * 3600;
-  if (m) total += Number(m[1]) * 60;
-  if (s) total += Number(s[1]);
-  return total > 0 ? total : null;
+  if (h) {
+    total += Number(h[1]) * 3600;
+    matched = true;
+  }
+  if (m) {
+    total += Number(m[1]) * 60;
+    matched = true;
+  }
+  if (s) {
+    total += Number(s[1]);
+    matched = true;
+  }
+  return matched ? total : null;
 }
 
 function formatDurationClock(totalSeconds: number): string {
@@ -111,9 +121,8 @@ export const SlaCountdown: React.FC<SlaCountdownProps> = ({ incident }) => {
             SLA Target ({incident.severity} · {formatSlaTargetLabel(slaMinutes)})
           </span>
           <span
-            className={`inline-flex items-center gap-1 font-label text-label-md whitespace-nowrap ${
-              metSla ? 'text-primary' : 'text-critical'
-            }`}
+            className={`inline-flex items-center gap-1 font-label text-label-md whitespace-nowrap ${metSla ? 'text-primary' : 'text-critical'
+              }`}
           >
             {metSla ? (
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -126,9 +135,8 @@ export const SlaCountdown: React.FC<SlaCountdownProps> = ({ incident }) => {
 
         <div className="flex items-baseline justify-between gap-3">
           <span
-            className={`font-mono text-headline-md tabular-nums ${
-              metSla ? 'text-primary' : 'text-critical'
-            }`}
+            className={`font-mono text-headline-md tabular-nums ${metSla ? 'text-primary' : 'text-critical'
+              }`}
           >
             {incident.ttr !== '—' ? incident.ttr : 'Closed'}
           </span>
@@ -176,14 +184,14 @@ export const SlaCountdown: React.FC<SlaCountdownProps> = ({ incident }) => {
   const toneText = isBreached
     ? 'text-critical'
     : isAtRisk
-    ? 'text-warning'
-    : 'text-primary';
+      ? 'text-warning'
+      : 'text-primary';
 
   const barBg = isBreached
     ? 'bg-critical'
     : isAtRisk
-    ? 'bg-warning'
-    : 'bg-primary';
+      ? 'bg-warning'
+      : 'bg-primary';
 
   const statusLabel = isBreached ? 'Breached' : isAtRisk ? 'At Risk' : 'On Track';
 

@@ -6,7 +6,8 @@ import uuid
 from fastapi import HTTPException
 
 from backend.app.config import settings
-from backend.app.db.database import db_session
+from backend.app.db.database import db_session, immediate_tx
+from backend.app.security.jwt_manager import issue_access_token
 from backend.app.services.audit import AuditService, utc_iso
 from backend.app.services.email_service import email_service
 from backend.app.services.password_service import (
@@ -78,25 +79,52 @@ class AuthService:
             )
             raise HTTPException(status_code=401, detail="Invalid email or password")
 
-        # Expired lockout resets automatically cleanly before checking credentials
-        prior_failures = 0 if (locked_until_dt and locked_until_dt <= now_dt) else int(row["failed_login_attempts"] or 0)
-
         valid_pw, needs_rehash = verify_and_check_rehash(password, row["password_hash"])
         if not int(row["is_active"]) or not valid_pw:
-            new_failures = prior_failures + 1
+            new_failures = 0
             lockout_until_str: str | None = None
             account_locked_now = False
-            if new_failures >= settings.auth_max_failed_attempts:
-                lockout_until_str = (
-                    now_dt + timedelta(minutes=settings.auth_lockout_minutes)
-                ).strftime("%Y-%m-%d %H:%M:%S UTC")
-                account_locked_now = True
+            already_locked = False
 
-            with db_session() as conn:
-                conn.execute(
-                    "UPDATE users SET failed_login_attempts = ?, locked_until = ?, updated_at = ? WHERE id = ?",
-                    (new_failures, lockout_until_str, now_str, row["id"]),
+            with immediate_tx() as conn:
+                current_row = conn.execute(
+                    "SELECT failed_login_attempts, locked_until FROM users WHERE id = ?",
+                    (row["id"],),
+                ).fetchone()
+                if current_row:
+                    current_locked_dt = _parse_utc(current_row["locked_until"])
+                    if current_locked_dt and current_locked_dt > now_dt:
+                        already_locked = True
+                        new_failures = int(current_row["failed_login_attempts"] or 0)
+                    else:
+                        current_prior = (
+                            0
+                            if (current_locked_dt and current_locked_dt <= now_dt)
+                            else int(current_row["failed_login_attempts"] or 0)
+                        )
+                        new_failures = current_prior + 1
+                        if new_failures >= settings.auth_max_failed_attempts:
+                            lockout_until_str = (
+                                now_dt + timedelta(minutes=settings.auth_lockout_minutes)
+                            ).strftime("%Y-%m-%d %H:%M:%S UTC")
+                            account_locked_now = True
+                        conn.execute(
+                            "UPDATE users SET failed_login_attempts = ?, locked_until = ?, updated_at = ? WHERE id = ?",
+                            (new_failures, lockout_until_str, now_str, row["id"]),
+                        )
+
+            if already_locked:
+                self.audit.record_security_event(
+                    event_code="AUTH_LOGIN_FAILED",
+                    actor=row["email"],
+                    actor_id=row["id"],
+                    outcome="Blocked",
+                    risk_tier="High",
+                    correlation_id=correlation_id,
+                    details="Blocked login attempt while temporary lockout is active",
+                    metadata={"reason": "ACCOUNT_LOCKED", "ip_address": ip_address},
                 )
+                raise HTTPException(status_code=401, detail="Invalid email or password")
 
             self.audit.record_security_event(
                 event_code="AUTH_LOGIN_FAILED",
@@ -122,26 +150,70 @@ class AuthService:
                 )
             raise HTTPException(status_code=401, detail="Invalid email or password")
 
-        updated_hash = hash_password(password, enforce_policy=False) if needs_rehash else row["password_hash"]
-        with db_session() as conn:
-            conn.execute(
-                """
-                UPDATE users
-                SET password_hash = ?,
-                    failed_login_attempts = 0,
-                    locked_until = NULL,
-                    last_login_at = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (updated_hash, now_str, now_str, row["id"]),
-            )
-            fresh_row = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+        verified_hash = row["password_hash"]
+        updated_hash = hash_password(password, enforce_policy=False) if needs_rehash else verified_hash
+        session_info: dict[str, Any] | None = None
+        raw_refresh_token: str = ""
+        with immediate_tx() as conn:
+            if needs_rehash:
+                cur = conn.execute(
+                    """
+                    UPDATE users
+                    SET password_hash = ?,
+                        failed_login_attempts = 0,
+                        locked_until = NULL,
+                        last_login_at = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                      AND password_hash = ?
+                      AND is_active = 1
+                      AND (locked_until IS NULL OR locked_until <= ?)
+                    """,
+                    (updated_hash, now_str, now_str, row["id"], verified_hash, now_str),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE users
+                    SET failed_login_attempts = 0,
+                        locked_until = NULL,
+                        last_login_at = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                      AND password_hash = ?
+                      AND is_active = 1
+                      AND (locked_until IS NULL OR locked_until <= ?)
+                    """,
+                    (now_str, now_str, row["id"], verified_hash, now_str),
+                )
+            if cur.rowcount != 1:
+                fresh_row = None
+            else:
+                fresh_row = conn.execute("SELECT * FROM users WHERE id = ?", (row["id"],)).fetchone()
+                session_info, raw_refresh_token = session_service.create_session_in_tx(
+                    conn,
+                    user_id=fresh_row["id"],
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                    now=now_str,
+                )
 
-        session_info, access_token, raw_refresh_token, expires_in = session_service.create_session(
+        if not fresh_row or session_info is None:
+            self.audit.record_security_event(
+                event_code="AUTH_LOGIN_FAILED",
+                actor=row["email"],
+                actor_id=row["id"],
+                outcome="Blocked",
+                risk_tier="High",
+                correlation_id=correlation_id,
+                details="Rejected login because credentials or account state changed concurrently",
+                metadata={"reason": "CREDENTIAL_STATE_CHANGED", "ip_address": ip_address},
+            )
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+
+        access_token, expires_in = issue_access_token(
             user_id=fresh_row["id"],
-            ip_address=ip_address,
-            user_agent=user_agent,
+            session_id=session_info["id"],
         )
 
         self.audit.record_security_event(
@@ -176,51 +248,67 @@ class AuthService:
         now_str = utc_iso()
         with db_session() as conn:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-            if not row or not int(row["is_active"]):
-                raise HTTPException(status_code=404, detail="User not found")
+        if not row or not int(row["is_active"]):
+            raise HTTPException(status_code=404, detail="User not found")
 
-            valid_pw, _ = verify_and_check_rehash(current_password, row["password_hash"])
-            if not valid_pw:
-                self.audit.record_security_event(
-                    event_code="AUTH_LOGIN_FAILED",
-                    actor=row["email"],
-                    actor_id=row["id"],
-                    outcome="Failed",
-                    risk_tier="Medium",
-                    details="Current password verification failed during password change",
-                )
-                raise HTTPException(status_code=401, detail="Current password is incorrect")
+        verified_hash = row["password_hash"]
+        valid_pw, _ = verify_and_check_rehash(current_password, verified_hash)
+        if not valid_pw:
+            self.audit.record_security_event(
+                event_code="AUTH_LOGIN_FAILED",
+                actor=row["email"],
+                actor_id=row["id"],
+                outcome="Failed",
+                risk_tier="Medium",
+                details="Current password verification failed during password change",
+            )
+            raise HTTPException(status_code=401, detail="Current password is incorrect")
 
-            if new_password == current_password:
-                raise HTTPException(status_code=400, detail="New password must differ from current password.")
+        if new_password == current_password:
+            raise HTTPException(status_code=400, detail="New password must differ from current password.")
 
-            try:
-                new_hash = hash_password(new_password, email=row["email"], full_name=row["full_name"])
-            except PasswordValidationError as exc:
-                raise HTTPException(status_code=400, detail=str(exc))
+        try:
+            new_hash = hash_password(new_password, email=row["email"], full_name=row["full_name"])
+        except PasswordValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
-            conn.execute(
+        with immediate_tx() as conn:
+            cur = conn.execute(
                 """
                 UPDATE users
                 SET password_hash = ?,
                     must_change_password = 0,
                     password_changed_at = ?,
                     updated_at = ?
-                WHERE id = ?
+                WHERE id = ? AND password_hash = ? AND is_active = 1
                 """,
-                (new_hash, now_str, now_str, user_id),
+                (new_hash, now_str, now_str, user_id, verified_hash),
+            )
+            if cur.rowcount != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Account credentials or status changed concurrently. Please retry.",
+                )
+            conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now_str, user_id),
+            )
+            revoked_others = session_service.revoke_all_user_sessions_in_tx(
+                conn,
+                user_id=user_id,
+                reason="password_changed",
+                exclude_session_id=current_session_id,
+                now_str=now_str,
             )
             fresh_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
 
-        # Revoke all other active sessions cleanly while keeping the current active session authenticated
-        revoked_others = session_service.revoke_all_user_sessions(
+        session_service.record_sessions_revoked_audit(
             user_id=user_id,
+            count=revoked_others,
             reason="password_changed",
             actor_email=fresh_row["email"],
             actor_id=user_id,
-            exclude_session_id=current_session_id,
         )
-
         self.audit.record_security_event(
             event_code="AUTH_PASSWORD_CHANGED",
             actor=fresh_row["email"],
@@ -324,7 +412,6 @@ class AuthService:
         user_name: str = ""
 
         with db_session() as conn:
-            conn.execute("BEGIN IMMEDIATE;")
             rec = conn.execute(
                 """
                 SELECT t.*, u.email, u.full_name, u.is_active
@@ -334,28 +421,51 @@ class AuthService:
                 """,
                 (token_hash,),
             ).fetchone()
-            if not rec or rec["used_at"] is not None:
+        if not rec or rec["used_at"] is not None:
+            raise HTTPException(status_code=400, detail="Invalid or already used password reset token.")
+        exp_dt = _parse_utc(rec["expires_at"])
+        if not exp_dt or exp_dt <= now_dt:
+            raise HTTPException(status_code=400, detail="Password reset token has expired.")
+        if not int(rec["is_active"]):
+            raise HTTPException(status_code=403, detail="Account is inactive.")
+
+        try:
+            new_hash = hash_password(new_password, email=rec["email"], full_name=rec["full_name"])
+        except PasswordValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        revoked_count = 0
+        with immediate_tx() as conn:
+            cur_rec = conn.execute(
+                """
+                SELECT t.id, t.user_id, t.expires_at, t.used_at, u.email, u.full_name, u.is_active
+                FROM password_reset_tokens t
+                JOIN users u ON u.id = t.user_id
+                WHERE t.token_hash = ?
+                """,
+                (token_hash,),
+            ).fetchone()
+            if not cur_rec or cur_rec["used_at"] is not None:
                 raise HTTPException(status_code=400, detail="Invalid or already used password reset token.")
-            exp_dt = _parse_utc(rec["expires_at"])
-            if not exp_dt or exp_dt <= now_dt:
+            cur_exp = _parse_utc(cur_rec["expires_at"])
+            if not cur_exp or cur_exp <= now_dt:
                 raise HTTPException(status_code=400, detail="Password reset token has expired.")
-            if not int(rec["is_active"]):
+            if not int(cur_rec["is_active"]):
                 raise HTTPException(status_code=403, detail="Account is inactive.")
 
-            try:
-                new_hash = hash_password(new_password, email=rec["email"], full_name=rec["full_name"])
-            except PasswordValidationError as exc:
-                raise HTTPException(status_code=400, detail=str(exc))
-
-            # Consume single-use token atomically and update password + clear lockout
+            # Consume single-use token atomically, invalidate any other unused tokens, update password, and revoke all sessions.
             cur = conn.execute(
                 "UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL",
-                (now_str, rec["id"]),
+                (now_str, cur_rec["id"]),
             )
             if cur.rowcount == 0:
                 raise HTTPException(status_code=400, detail="Password reset token has already been used.")
-
             conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now_str, cur_rec["user_id"]),
+            )
+
+            user_cur = conn.execute(
                 """
                 UPDATE users
                 SET password_hash = ?,
@@ -364,17 +474,27 @@ class AuthService:
                     locked_until = NULL,
                     password_changed_at = ?,
                     updated_at = ?
-                WHERE id = ?
+                WHERE id = ? AND is_active = 1
                 """,
-                (new_hash, now_str, now_str, rec["user_id"]),
+                (new_hash, now_str, now_str, cur_rec["user_id"]),
             )
-            user_id = rec["user_id"]
-            user_email = rec["email"]
-            user_name = rec["full_name"]
+            if user_cur.rowcount != 1:
+                raise HTTPException(status_code=403, detail="Account is inactive.")
+
+            revoked_count = session_service.revoke_all_user_sessions_in_tx(
+                conn,
+                user_id=cur_rec["user_id"],
+                reason="password_reset",
+                now_str=now_str,
+            )
+            user_id = cur_rec["user_id"]
+            user_email = cur_rec["email"]
+            user_name = cur_rec["full_name"]
 
         assert user_id is not None
-        session_service.revoke_all_user_sessions(
+        session_service.record_sessions_revoked_audit(
             user_id=user_id,
+            count=revoked_count,
             reason="password_reset",
             actor_email=user_email,
             actor_id=user_id,
@@ -402,44 +522,16 @@ class AuthService:
     ) -> dict[str, Any]:
         """Admin-assisted reset: emails reset link if SMTP is configured, otherwise sets a one-time forced-change password."""
         now_str = utc_iso()
-        with db_session() as conn:
-            target = conn.execute("SELECT * FROM users WHERE id = ?", (target_user_id,)).fetchone()
-            if not target:
-                raise HTTPException(status_code=404, detail="User not found")
-            if not int(target["is_active"]):
-                raise HTTPException(status_code=409, detail="Cannot reset password for a deactivated user. Activate the user first.")
-
-            if email_service.is_configured and not temporary_password:
+        if email_service.is_configured and not temporary_password:
+            with immediate_tx() as conn:
+                target = conn.execute("SELECT * FROM users WHERE id = ?", (target_user_id,)).fetchone()
+                if not target:
+                    raise HTTPException(status_code=404, detail="User not found")
+                if not int(target["is_active"]):
+                    raise HTTPException(status_code=409, detail="Cannot reset password for a deactivated user. Activate the user first.")
                 raw_token = self._issue_reset_token(conn, user_id=target["id"])
                 target_dict = dict(target)
-                delivery_mode = "email"
-                temp_pw_out: str | None = None
-            else:
-                temp_pw = temporary_password if temporary_password else f"Aegis-{secrets.token_urlsafe(15)}"
-                try:
-                    validate_password_policy(temp_pw, email=target["email"], full_name=target["full_name"])
-                    new_hash = hash_password(temp_pw, enforce_policy=False)
-                except PasswordValidationError as exc:
-                    raise HTTPException(status_code=400, detail=str(exc))
-                conn.execute(
-                    """
-                    UPDATE users
-                    SET password_hash = ?,
-                        must_change_password = 1,
-                        failed_login_attempts = 0,
-                        locked_until = NULL,
-                        password_changed_at = ?,
-                        updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (new_hash, now_str, now_str, target["id"]),
-                )
-                target_dict = dict(target)
-                raw_token = None
-                delivery_mode = "admin_temporary_password"
-                temp_pw_out = temp_pw
 
-        if delivery_mode == "email" and raw_token:
             email_service.send_password_reset_email(
                 to_email=target_dict["email"],
                 full_name=target_dict["full_name"],
@@ -464,8 +556,54 @@ class AuthService:
                 "message": f"Password reset email sent to {target_dict['email']}.",
             }
 
-        session_service.revoke_all_user_sessions(
+        with db_session() as conn:
+            target = conn.execute("SELECT * FROM users WHERE id = ?", (target_user_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="User not found")
+        if not int(target["is_active"]):
+            raise HTTPException(status_code=409, detail="Cannot reset password for a deactivated user. Activate the user first.")
+
+        temp_pw = temporary_password if temporary_password else f"Aegis-{secrets.token_urlsafe(15)}"
+        try:
+            validate_password_policy(temp_pw, email=target["email"], full_name=target["full_name"])
+            new_hash = hash_password(temp_pw, enforce_policy=False)
+        except PasswordValidationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        with immediate_tx() as conn:
+            cur_target = conn.execute("SELECT * FROM users WHERE id = ?", (target_user_id,)).fetchone()
+            if not cur_target:
+                raise HTTPException(status_code=404, detail="User not found")
+            if not int(cur_target["is_active"]):
+                raise HTTPException(status_code=409, detail="Cannot reset password for a deactivated user. Activate the user first.")
+            conn.execute(
+                """
+                UPDATE users
+                SET password_hash = ?,
+                    must_change_password = 1,
+                    failed_login_attempts = 0,
+                    locked_until = NULL,
+                    password_changed_at = ?,
+                    updated_at = ?
+                WHERE id = ? AND is_active = 1
+                """,
+                (new_hash, now_str, now_str, cur_target["id"]),
+            )
+            conn.execute(
+                "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now_str, cur_target["id"]),
+            )
+            revoked_count = session_service.revoke_all_user_sessions_in_tx(
+                conn,
+                user_id=cur_target["id"],
+                reason="admin_password_reset",
+                now_str=now_str,
+            )
+            target_dict = dict(cur_target)
+
+        session_service.record_sessions_revoked_audit(
             user_id=target_dict["id"],
+            count=revoked_count,
             reason="admin_password_reset",
             actor_email=admin_email,
             actor_id=admin_id,
@@ -485,7 +623,7 @@ class AuthService:
             "delivery_method": "admin_temporary_password",
             "email_sent": False,
             "must_change_password": True,
-            "temporary_password": temp_pw_out,
+            "temporary_password": temp_pw,
             "message": "Email delivery is not configured. Share this one-time temporary password out-of-band; the user must change it immediately upon login.",
         }
 

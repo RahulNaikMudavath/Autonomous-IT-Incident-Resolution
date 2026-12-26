@@ -15,23 +15,52 @@ def get_db_path() -> Path:
     return db_path
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(get_db_path()), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+def get_connection(timeout: float = 5.0) -> sqlite3.Connection:
+    bounded_timeout = max(0.001, float(timeout))
+    conn = sqlite3.connect(str(get_db_path()), timeout=bounded_timeout, check_same_thread=False)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute(f"PRAGMA busy_timeout = {max(1, int(bounded_timeout * 1000))};")
+        conn.execute("PRAGMA foreign_keys = ON;")
+        return conn
+    except Exception:
+        conn.close()
+        raise
 
 
 @contextmanager
-def db_session() -> Iterator[sqlite3.Connection]:
-    conn = get_connection()
+def db_session(timeout: float = 5.0) -> Iterator[sqlite3.Connection]:
+    conn = get_connection(timeout=timeout)
     try:
         yield conn
         conn.commit()
     except Exception:
+        conn.set_progress_handler(None, 0)
         conn.rollback()
         raise
     finally:
+        conn.set_progress_handler(None, 0)
+        conn.close()
+
+
+@contextmanager
+def immediate_tx(timeout: float = 5.0) -> Iterator[sqlite3.Connection]:
+    """Open a serialized SQLite BEGIN IMMEDIATE write transaction and restore isolation_level cleanly."""
+    conn = get_connection(timeout=timeout)
+    prev_isolation = conn.isolation_level
+    try:
+        conn.isolation_level = None
+        conn.execute("BEGIN IMMEDIATE;")
+        yield conn
+        conn.execute("COMMIT;")
+    except Exception:
+        conn.set_progress_handler(None, 0)
+        if conn.in_transaction:
+            conn.execute("ROLLBACK;")
+        raise
+    finally:
+        conn.set_progress_handler(None, 0)
+        conn.isolation_level = prev_isolation
         conn.close()
 
 

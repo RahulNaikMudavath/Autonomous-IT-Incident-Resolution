@@ -1,16 +1,34 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from backend.app.config import settings
+
+
+def _validate_max_password_length(value: str) -> str:
+    if len(value) > settings.max_password_length:
+        raise ValueError(f"Password must not exceed {settings.max_password_length} characters.")
+    return value
 
 
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(..., min_length=3, max_length=254)
-    password: str = Field(..., min_length=1, max_length=256)
+    password: str = Field(..., min_length=1)
+
+    @field_validator("password")
+    @classmethod
+    def _check_password_length(cls, value: str) -> str:
+        return _validate_max_password_length(value)
 
 
 class ChangePasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    current_password: str = Field(..., min_length=1, max_length=256)
-    new_password: str = Field(..., min_length=1, max_length=256)
+    current_password: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=1)
+
+    @field_validator("current_password", "new_password")
+    @classmethod
+    def _check_password_length(cls, value: str) -> str:
+        return _validate_max_password_length(value)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -21,7 +39,12 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: str = Field(..., min_length=8, max_length=512)
-    new_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=1)
+
+    @field_validator("new_password")
+    @classmethod
+    def _check_password_length(cls, value: str) -> str:
+        return _validate_max_password_length(value)
 
 
 class AuthUserOut(BaseModel):

@@ -30,9 +30,8 @@ export const SeverityBadge: React.FC<{ severity: Severity; compact?: boolean }> 
   return (
     <span
       role="status"
-      className={`inline-flex items-center gap-1.5 rounded-full border whitespace-nowrap shrink-0 ${
-        compact ? 'px-2 py-0.5 text-label-sm' : 'px-2.5 py-0.5 text-label-md'
-      } font-label ${style.container}`}
+      className={`inline-flex items-center gap-1.5 rounded-full border whitespace-nowrap shrink-0 ${compact ? 'px-2 py-0.5 text-label-sm' : 'px-2.5 py-0.5 text-label-md'
+        } font-label ${style.container}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} aria-hidden="true" />
       <span>{severity}</span>
@@ -46,10 +45,14 @@ export const StatusBadge: React.FC<{ status: IncidentStatus; withClockIcon?: boo
 }) => {
   const styles: Record<IncidentStatus, string> = {
     'Awaiting Approval': 'bg-warning-container border-warning/30 text-on-warning-container',
+    Approved: 'bg-surface-elevated border-primary/40 text-on-surface',
+    Executing: 'bg-warning-container border-warning/30 text-on-warning-container',
+    Validating: 'bg-surface-elevated border-primary/40 text-on-surface',
     Investigating: 'bg-surface-elevated border-border text-on-surface',
     Resolved: 'bg-primary-container border-primary/30 text-on-primary-container',
     'Rolled Back': 'bg-critical-container border-critical/30 text-on-critical-container',
     Escalated: 'bg-critical-container border-critical/30 text-on-critical-container',
+    Failed: 'bg-critical-container border-critical/30 text-on-critical-container',
   };
 
   return (

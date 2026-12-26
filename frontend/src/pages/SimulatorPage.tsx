@@ -21,7 +21,7 @@ import { useAegis } from '../context/AegisContext';
 import { SIMULATOR_SCENARIOS } from '../data/simulatorScenarios';
 import { Severity, SimulatorScenario } from '../types/aegis';
 
-type SimStatus = 'Awaiting Approval' | 'Running' | 'Resolved' | 'Escalated' | 'Rolled Back';
+type SimStatus = 'Awaiting Approval' | 'Running' | 'Resolved' | 'Escalated' | 'Rolled Back' | 'Failed';
 
 interface SimLogEntry {
   time: string;
@@ -50,6 +50,8 @@ export const SimulatorPage: React.FC = () => {
     refreshAll,
     approveIncidentGate,
     rejectIncidentGate,
+    authFetch,
+    executionMode,
     navigate,
     pushToast,
   } = useAegis();
@@ -111,7 +113,7 @@ export const SimulatorPage: React.FC = () => {
     },
   ]);
 
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const selectedScenario = useMemo(
     () => SIMULATOR_SCENARIOS.find((s) => s.id === selectedScenarioId) || SIMULATOR_SCENARIOS[0],
@@ -119,9 +121,9 @@ export const SimulatorPage: React.FC = () => {
   );
 
   const clearStream = () => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-      eventSourceRef.current = null;
+    if (streamAbortRef.current) {
+      streamAbortRef.current.abort();
+      streamAbortRef.current = null;
     }
   };
 
@@ -157,7 +159,7 @@ export const SimulatorPage: React.FC = () => {
     ]);
 
     try {
-      const res = await fetch('/api/simulator/run', {
+      const res = await authFetch('/api/simulator/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -168,61 +170,100 @@ export const SimulatorPage: React.FC = () => {
           simulate_validation_failure: failValidation,
         }),
       });
-      if (!res.ok) throw new Error('Simulation run failed');
+      if (!res.ok) {
+        let msg = 'Simulation run failed';
+        try {
+          const err = await res.json();
+          if (err?.detail) msg = String(err.detail);
+        } catch {
+          // ignore parse error
+        }
+        setSimStatus('Escalated');
+        if (res.status !== 401 && res.status !== 403) {
+          pushToast('Simulation error', msg, 'critical');
+        }
+        return;
+      }
       const simState = await res.json();
       const simId = simState.sim_id as string;
       setRunId(simId);
       setLinkedIncidentId(simId);
 
-      const es = new EventSource(`/api/simulator/stream/${encodeURIComponent(simId)}`);
-      eventSourceRef.current = es;
+      const abortController = new AbortController();
+      streamAbortRef.current = abortController;
 
-      es.onmessage = (evt) => {
-        try {
-          const payload = JSON.parse(evt.data);
-          const stageIdx = Number(payload.stage_idx ?? 0);
-          setCompletedSteps(payload.awaiting_approval ? 3 : Math.min(6, stageIdx + 1));
-          setLogs((prev) => [
-            ...prev,
-            {
-              time: nowClock(),
-              agent: payload.agent || 'Agent',
-              text: payload.message || '',
-              tone: payload.tone || 'primary',
-            },
-          ]);
-
-          if (payload.awaiting_approval) {
-            setSimStatus('Awaiting Approval');
-          } else if (payload.rolled_back) {
-            setSimStatus('Rolled Back');
-          }
-
-          if (payload.done) {
-            es.close();
-            eventSourceRef.current = null;
-            if (payload.rolled_back) {
-              setSimStatus('Rolled Back');
-              pushToast(`${simId} Auto-Rolled Back`, `Validation failed on ${svc}; pre-change snapshot restored.`, 'critical');
-            } else if (payload.awaiting_approval) {
-              setSimStatus('Awaiting Approval');
-              pushToast(`Injected ${simId}`, `${scenario.name} paused at approval gate.`, 'warning');
-            } else {
-              setSimStatus('Resolved');
-              pushToast(`Resolved ${simId}`, `${scenario.name} completed autonomously on ${svc}.`, 'primary');
-            }
-            void refreshAll();
-          }
-        } catch {
-          // Ignore malformed SSE frame
-        }
-      };
-
-      es.onerror = () => {
-        es.close();
-        eventSourceRef.current = null;
+      const streamRes = await authFetch(`/api/simulator/stream/${encodeURIComponent(simId)}`, {
+        signal: abortController.signal,
+      });
+      if (!streamRes.ok || !streamRes.body) {
         void refreshAll();
-      };
+        return;
+      }
+
+      const reader = streamRes.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+        for (const block of events) {
+          const dataLine = block
+            .split('\n')
+            .find((line) => line.startsWith('data:'));
+          if (!dataLine) continue;
+          try {
+            const payload = JSON.parse(dataLine.slice(5).trim());
+            const stageIdx = Number(payload.stage_idx ?? 0);
+            setCompletedSteps(payload.awaiting_approval ? 3 : Math.min(6, stageIdx + 1));
+            setLogs((prev) => [
+              ...prev,
+              {
+                time: nowClock(),
+                agent: payload.agent || 'Agent',
+                text: payload.message || '',
+                tone: payload.tone || 'primary',
+              },
+            ]);
+
+            if (payload.awaiting_approval) {
+              setSimStatus('Awaiting Approval');
+            } else if (payload.rolled_back) {
+              setSimStatus('Rolled Back');
+            } else if (payload.escalated) {
+              setSimStatus('Escalated');
+            } else if (payload.failed) {
+              setSimStatus('Failed');
+            }
+
+            if (payload.done) {
+              clearStream();
+              if (payload.rolled_back) {
+                setSimStatus('Rolled Back');
+                pushToast(`${simId} Auto-Rolled Back`, `Validation failed on ${svc}; pre-change snapshot restored.`, 'critical');
+              } else if (payload.escalated) {
+                setSimStatus('Escalated');
+                pushToast(`${simId} Escalated`, `Automated remediation escalated safely on ${svc}.`, 'critical');
+              } else if (payload.failed) {
+                setSimStatus('Failed');
+                pushToast(`${simId} Failed`, `Execution or health verification failed on ${svc}.`, 'critical');
+              } else if (payload.awaiting_approval) {
+                setSimStatus('Awaiting Approval');
+                pushToast(`Injected ${simId}`, `${scenario.name} paused at approval gate.`, 'warning');
+              } else {
+                setSimStatus('Resolved');
+                pushToast(`Resolved ${simId}`, `${scenario.name} completed autonomously on ${svc}.`, 'primary');
+              }
+              void refreshAll();
+            }
+          } catch {
+            // Ignore malformed SSE frame
+          }
+        }
+      }
     } catch {
       setSimStatus('Escalated');
       pushToast('Simulation error', 'Could not start live backend simulation.', 'critical');
@@ -239,40 +280,64 @@ export const SimulatorPage: React.FC = () => {
     );
   };
 
-  const handleBannerApprove = () => {
+  const handleBannerApprove = async () => {
     clearStream();
     const ts = nowClock();
-    if (linkedIncidentId && linkedIncidentId !== 'INC-2041' && linkedIncidentId.startsWith('INC-')) {
-      approveIncidentGate(linkedIncidentId);
-    } else if (linkedIncidentId === 'INC-2041') {
-      approveIncidentGate('INC-2041');
+    const targetId = linkedIncidentId && linkedIncidentId.startsWith('INC-') ? linkedIncidentId : 'INC-2041';
+    const resultingStatus = await approveIncidentGate(targetId);
+    if (!resultingStatus) return;
+
+    if (resultingStatus === 'Resolved') {
+      setCompletedSteps(6);
+      setSimStatus('Resolved');
+      setLogs((prev) => [
+        ...prev,
+        {
+          time: ts,
+          agent: 'Executor',
+          text: `approved and executed ${activeRunConfig.scenario.approvalActionLabel}`,
+          tone: 'primary',
+        },
+        {
+          time: ts,
+          agent: 'Validation & Reporting',
+          text: `verified recovery (${activeRunConfig.scenario.peakLabel} → ${activeRunConfig.scenario.postFixLabel})`,
+          tone: 'primary',
+        },
+      ]);
+    } else if (resultingStatus === 'Rolled Back') {
+      setCompletedSteps(5);
+      setSimStatus('Rolled Back');
+      setLogs((prev) => [
+        ...prev,
+        {
+          time: ts,
+          agent: 'Executor',
+          text: `post-execution validation failed; triggered rollback for ${targetId}`,
+          tone: 'critical',
+        },
+      ]);
     } else {
-      pushToast('Approved simulated action', 'Executor applied remediation and verified recovery.', 'primary');
+      setCompletedSteps(4);
+      setSimStatus(resultingStatus === 'Failed' ? 'Failed' : 'Escalated');
+      setLogs((prev) => [
+        ...prev,
+        {
+          time: ts,
+          agent: 'Orchestrator',
+          text: `execution ended in ${resultingStatus} on ${targetId}`,
+          tone: 'critical',
+        },
+      ]);
     }
-    setCompletedSteps(6);
-    setSimStatus('Resolved');
-    setLogs((prev) => [
-      ...prev,
-      {
-        time: ts,
-        agent: 'Executor',
-        text: `operator Alex Kim approved ${activeRunConfig.scenario.approvalActionLabel}`,
-        tone: 'primary',
-      },
-      {
-        time: ts,
-        agent: 'Validation & Reporting',
-        text: `verified recovery (${activeRunConfig.scenario.peakLabel} → ${activeRunConfig.scenario.postFixLabel})`,
-        tone: 'primary',
-      },
-    ]);
   };
 
-  const handleBannerReject = () => {
+  const handleBannerReject = async () => {
     clearStream();
     const ts = nowClock();
     if (linkedIncidentId && linkedIncidentId.startsWith('INC-')) {
-      rejectIncidentGate(linkedIncidentId);
+      const resultingStatus = await rejectIncidentGate(linkedIncidentId);
+      if (!resultingStatus) return;
     } else {
       pushToast('Rejected simulated action', 'Execution halted and escalated to on-call SRE.', 'critical');
     }
@@ -375,9 +440,17 @@ export const SimulatorPage: React.FC = () => {
             Inject a simulated incident and watch the agents resolve it
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-warning-container border border-warning/30 text-on-warning-container shrink-0">
-          <span className="w-2 h-2 rounded-full bg-warning" aria-hidden="true" />
-          <span className="font-label text-label-md">Simulated Environment</span>
+        <span
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border shrink-0 ${executionMode === 'LIVE'
+            ? 'bg-critical-container border-critical/30 text-on-critical-container'
+            : 'bg-warning-container border-warning/30 text-on-warning-container'
+            }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${executionMode === 'LIVE' ? 'bg-critical' : 'bg-warning'}`}
+            aria-hidden="true"
+          />
+          <span className="font-label text-label-md">{executionMode} Environment</span>
         </span>
       </header>
 
@@ -407,8 +480,8 @@ export const SimulatorPage: React.FC = () => {
                 sc.cardRiskBadge === 'High'
                   ? 'bg-critical-container border-critical/30 text-critical'
                   : sc.icon === 'hard-drive' || sc.icon === 'lock'
-                  ? 'bg-primary-container border-primary/30 text-primary'
-                  : 'bg-warning-container border-warning/30 text-warning';
+                    ? 'bg-primary-container border-primary/30 text-primary'
+                    : 'bg-warning-container border-warning/30 text-warning';
 
               return (
                 <button
@@ -417,11 +490,10 @@ export const SimulatorPage: React.FC = () => {
                   role="radio"
                   aria-checked={selected}
                   onClick={() => handleSelectScenario(sc)}
-                  className={`h-full text-left p-gutter-md rounded-md flex flex-col justify-between gap-gutter-sm transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                    selected
-                      ? 'bg-primary-container/20 border-2 border-primary'
-                      : 'bg-background border border-border hover:bg-surface-elevated'
-                  }`}
+                  className={`h-full text-left p-gutter-md rounded-md flex flex-col justify-between gap-gutter-sm transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selected
+                    ? 'bg-primary-container/20 border-2 border-primary'
+                    : 'bg-background border border-border hover:bg-surface-elevated'
+                    }`}
                 >
                   <div className="flex items-start justify-between gap-gutter-xs w-full">
                     <div className={`p-2 rounded border shrink-0 ${iconBox}`}>
@@ -453,11 +525,10 @@ export const SimulatorPage: React.FC = () => {
                       type="button"
                       aria-pressed={active}
                       onClick={() => setSeverity(sev)}
-                      className={`px-2.5 py-2 rounded border font-label text-label-md transition-colors duration-100 ${
-                        active
-                          ? 'border-primary/40 bg-primary-container text-primary'
-                          : 'border-border bg-background text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated'
-                      }`}
+                      className={`px-2.5 py-2 rounded border font-label text-label-md transition-colors duration-100 ${active
+                        ? 'border-primary/40 bg-primary-container text-primary'
+                        : 'border-border bg-background text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated'
+                        }`}
                     >
                       {sev}
                     </button>
@@ -496,18 +567,16 @@ export const SimulatorPage: React.FC = () => {
                 role="switch"
                 aria-checked={requireApproval}
                 onClick={() => setRequireApproval((v) => !v)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                  requireApproval
-                    ? 'border-primary/40 bg-primary'
-                    : 'border-border bg-surface-elevated'
-                }`}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${requireApproval
+                  ? 'border-primary/40 bg-primary'
+                  : 'border-border bg-surface-elevated'
+                  }`}
               >
                 <span
-                  className={`pointer-events-none inline-block h-5 w-5 rounded-full transition-transform duration-100 ${
-                    requireApproval
-                      ? 'translate-x-5 bg-on-primary'
-                      : 'translate-x-0 bg-on-surface-muted'
-                  }`}
+                  className={`pointer-events-none inline-block h-5 w-5 rounded-full transition-transform duration-100 ${requireApproval
+                    ? 'translate-x-5 bg-on-primary'
+                    : 'translate-x-0 bg-on-surface-muted'
+                    }`}
                 />
               </button>
             </div>
@@ -525,18 +594,16 @@ export const SimulatorPage: React.FC = () => {
                 role="switch"
                 aria-checked={simulateValidationFailure}
                 onClick={() => setSimulateValidationFailure((v) => !v)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-critical ${
-                  simulateValidationFailure
-                    ? 'border-critical/40 bg-critical'
-                    : 'border-border bg-surface-elevated'
-                }`}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-critical ${simulateValidationFailure
+                  ? 'border-critical/40 bg-critical'
+                  : 'border-border bg-surface-elevated'
+                  }`}
               >
                 <span
-                  className={`pointer-events-none inline-block h-5 w-5 rounded-full transition-transform duration-100 ${
-                    simulateValidationFailure
-                      ? 'translate-x-5 bg-on-critical'
-                      : 'translate-x-0 bg-on-surface-muted'
-                  }`}
+                  className={`pointer-events-none inline-block h-5 w-5 rounded-full transition-transform duration-100 ${simulateValidationFailure
+                    ? 'translate-x-5 bg-on-critical'
+                    : 'translate-x-0 bg-on-surface-muted'
+                    }`}
                 />
               </button>
             </div>
@@ -697,13 +764,12 @@ export const SimulatorPage: React.FC = () => {
               {logs.map((entry, idx) => (
                 <div key={`${entry.time}-${idx}`} className="text-on-surface-muted">
                   <span
-                    className={`tabular-nums ${
-                      entry.tone === 'warning'
-                        ? 'text-warning'
-                        : entry.tone === 'critical'
+                    className={`tabular-nums ${entry.tone === 'warning'
+                      ? 'text-warning'
+                      : entry.tone === 'critical'
                         ? 'text-critical'
                         : 'text-primary'
-                    }`}
+                      }`}
                   >
                     {entry.time}
                   </span>{' '}

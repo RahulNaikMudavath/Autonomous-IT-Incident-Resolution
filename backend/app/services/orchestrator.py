@@ -6,6 +6,11 @@ from backend.app.config import settings
 from backend.app.db.database import db_session
 from backend.app.services.audit import AuditService, utc_hms, utc_iso
 from backend.app.services.gemini_client import GeminiService
+from backend.app.services.idempotency import (
+    assert_and_complete_in_tx,
+    assert_reservation_owner,
+    immediate_tx,
+)
 from backend.app.services.policy import PolicyEngine, TOOL_POLICY_CATALOG
 from backend.app.services.rag import KnowledgeBaseRAG
 from backend.app.services.tools import AutomationTool, MonitoringTool, TicketingTool
@@ -575,8 +580,11 @@ class MultiAgentOrchestrator:
         execution_mode: str | None = None,
         alert_fingerprint: str | None = None,
         actor: str = "AlertWebhook",
+        idempotency_owner_token: str | None = None,
     ) -> dict[str, Any]:
         """Ingest a custom alert/ticket and execute the evidence-grounded 6-agent pipeline."""
+        if alert_fingerprint and idempotency_owner_token:
+            assert_reservation_owner(fingerprint=alert_fingerprint, owner_token=idempotency_owner_token)
         exec_mode = self._resolve_execution_mode(execution_mode)
         inc_id = self._next_incident_id("INC")
         opened_at = utc_iso()
@@ -624,6 +632,7 @@ class MultiAgentOrchestrator:
                 execution_mode=exec_mode,
                 alert_fingerprint=alert_fingerprint,
                 actor=actor,
+                idempotency_owner_token=idempotency_owner_token,
             )
 
         preset = SCENARIO_PRESETS[classified_key]
@@ -739,6 +748,7 @@ class MultiAgentOrchestrator:
             execution_timeout_seconds=execution_timeout_seconds,
             preset=preset,
             actor=actor,
+            idempotency_owner_token=idempotency_owner_token,
         )
 
     def _escalate_unsupported_incident(
@@ -757,6 +767,7 @@ class MultiAgentOrchestrator:
         execution_mode: str,
         alert_fingerprint: str | None,
         actor: str,
+        idempotency_owner_token: str | None = None,
     ) -> dict[str, Any]:
         ts_now = utc_hms()
         summary_text = (
@@ -798,7 +809,16 @@ class MultiAgentOrchestrator:
             "checks": [],
         }
 
-        with db_session() as conn:
+        tx_cm = immediate_tx() if (alert_fingerprint and idempotency_owner_token) else db_session()
+        with tx_cm as conn:
+            if alert_fingerprint and idempotency_owner_token:
+                assert_and_complete_in_tx(
+                    conn,
+                    fingerprint=alert_fingerprint,
+                    owner_token=idempotency_owner_token,
+                    incident_id=inc_id,
+                    now_iso=opened_at,
+                )
             conn.execute(
                 """
                 INSERT INTO incidents (
@@ -884,10 +904,36 @@ class MultiAgentOrchestrator:
         simulate_execution_failure: str | None = None,
         simulate_execution_failure_step: int | None = None,
         execution_timeout_seconds: float | None = None,
+        pause_for_approval_step: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Run approved remediation steps with strict state transitions, error/timeout handling, validation, and rollback."""
         transitions_traversed: list[str] = []
         now_hms = utc_hms()
+
+        runnable_steps: list[dict[str, Any]] = []
+        gate_step = pause_for_approval_step
+        for st in steps_to_run:
+            st_status = st.get("status")
+            if st_status == "Needs Approval":
+                if gate_step is None:
+                    gate_step = st
+                break
+            if st_status in ("Approved", "Auto-Approved"):
+                runnable_steps.append(st)
+        steps_to_run = runnable_steps
+
+        if not steps_to_run and gate_step is not None:
+            return self._pause_for_approval(
+                inc_id=inc_id,
+                service=service,
+                from_status=initial_status,
+                gate_step=gate_step,
+                execution_mode=execution_mode,
+                actor=actor,
+                executed_count=0,
+                exec_outputs=[],
+                transitions_traversed=transitions_traversed,
+            )
 
         with db_session() as conn:
             exec_pipeline = [
@@ -905,10 +951,41 @@ class MultiAgentOrchestrator:
             self._record_transition(conn, inc_id, initial_status, "Executing", actor, "Starting remediation execution")
             transitions_traversed.append("Executing")
 
-        self.automation.capture_snapshot(service, execution_mode=execution_mode)
+        try:
+            self.automation.capture_snapshot(service, execution_mode=execution_mode)
+        except Exception as exc:
+            snapshot_error = str(exc)
+            with db_session() as conn:
+                conn.execute(
+                    "UPDATE remediation_steps SET status = 'Skipped' WHERE incident_id = ? AND status IN ('Pending', 'Approved', 'Auto-Approved', 'Needs Approval')",
+                    (inc_id,),
+                )
+            self.audit.record_event(
+                incident_id=inc_id,
+                agent="Executor",
+                event_type="Tool Call",
+                risk_tier="High",
+                details=f"Pre-execution snapshot failed on {service}: {snapshot_error}",
+                actor=actor,
+                result="Failed",
+                payload={"incident": inc_id, "service": service, "error": snapshot_error, "execution_mode": execution_mode},
+            )
+            return self._handle_failure_and_rollback(
+                inc_id=inc_id,
+                service=service,
+                opened_at=opened_at,
+                from_status="Executing",
+                failure_reason=f"Pre-execution snapshot failed on {service}: {snapshot_error}",
+                executed_mutating_steps=[],
+                validation_checks=validation_checks,
+                execution_mode=execution_mode,
+                actor=actor,
+                transitions_traversed=transitions_traversed,
+            )
 
         executed_steps: list[dict[str, Any]] = []
-        executed_mutating_steps: list[dict[str, Any]] = []
+        attempted_mutating_steps: list[dict[str, Any]] = []
+        completed_mutating_steps: list[dict[str, Any]] = []
         exec_outputs: list[str] = []
         execution_error: str | None = None
         failed_step_order: int | None = None
@@ -933,6 +1010,9 @@ class MultiAgentOrchestrator:
             step_sim_err = simulate_execution_failure if (simulate_execution_failure and idx == target_fail_idx) else None
             step_timeout = 0.005 if step_sim_err == "timeout" else execution_timeout_seconds
 
+            if not is_read_only:
+                attempted_mutating_steps.append(st)
+
             try:
                 res = self.automation.execute_tool(
                     tool_name,
@@ -944,7 +1024,7 @@ class MultiAgentOrchestrator:
                 exec_outputs.append(res["output"])
                 executed_steps.append(st)
                 if not is_read_only:
-                    executed_mutating_steps.append(st)
+                    completed_mutating_steps.append(st)
                 with db_session() as conn:
                     conn.execute(
                         "UPDATE remediation_steps SET status = 'Executed' WHERE incident_id = ? AND step_order = ?",
@@ -991,10 +1071,24 @@ class MultiAgentOrchestrator:
                 opened_at=opened_at,
                 from_status="Executing",
                 failure_reason=f"Execution failure at Step {failed_step_order}: {execution_error}",
-                executed_mutating_steps=executed_mutating_steps,
+                executed_mutating_steps=completed_mutating_steps,
+                attempted_mutating_steps=attempted_mutating_steps,
                 validation_checks=validation_checks,
                 execution_mode=execution_mode,
                 actor=actor,
+                transitions_traversed=transitions_traversed,
+            )
+
+        if gate_step is not None:
+            return self._pause_for_approval(
+                inc_id=inc_id,
+                service=service,
+                from_status="Executing",
+                gate_step=gate_step,
+                execution_mode=execution_mode,
+                actor=actor,
+                executed_count=len(executed_steps),
+                exec_outputs=exec_outputs,
                 transitions_traversed=transitions_traversed,
             )
 
@@ -1018,7 +1112,22 @@ class MultiAgentOrchestrator:
             self._record_transition(conn, inc_id, "Executing", "Validating", "validator-01", "All execution steps succeeded; running health probes")
             transitions_traversed.append("Validating")
 
-        probe = self.monitoring.health_probe(service, force_fail=simulate_validation_failure)
+        try:
+            probe = self.monitoring.health_probe(service, force_fail=simulate_validation_failure)
+        except Exception as exc:
+            return self._handle_failure_and_rollback(
+                inc_id=inc_id,
+                service=service,
+                opened_at=opened_at,
+                from_status="Validating",
+                failure_reason=f"Health probe error on {service}: {exc}",
+                executed_mutating_steps=completed_mutating_steps,
+                attempted_mutating_steps=attempted_mutating_steps,
+                validation_checks=validation_checks,
+                execution_mode=execution_mode,
+                actor=actor,
+                transitions_traversed=transitions_traversed,
+            )
         if not probe["healthy"]:
             return self._handle_failure_and_rollback(
                 inc_id=inc_id,
@@ -1026,7 +1135,8 @@ class MultiAgentOrchestrator:
                 opened_at=opened_at,
                 from_status="Validating",
                 failure_reason=probe["reason"],
-                executed_mutating_steps=executed_mutating_steps,
+                executed_mutating_steps=completed_mutating_steps,
+                attempted_mutating_steps=attempted_mutating_steps,
                 validation_checks=validation_checks,
                 execution_mode=execution_mode,
                 actor=actor,
@@ -1090,6 +1200,125 @@ class MultiAgentOrchestrator:
             "transitions": transitions_traversed,
         }
 
+    def _pause_for_approval(
+        self,
+        *,
+        inc_id: str,
+        service: str,
+        from_status: str,
+        gate_step: dict[str, Any],
+        execution_mode: str,
+        actor: str,
+        executed_count: int,
+        exec_outputs: list[str],
+        transitions_traversed: list[str],
+    ) -> dict[str, Any]:
+        """Create/reuse the next approval gate record and pause incident execution."""
+        now_iso = utc_iso()
+        now_hms = utc_hms()
+        step_order = gate_step["step_order"]
+        risk_tier = gate_step["risk_tier"] if gate_step.get("risk_tier") in ("Medium", "High") else "High"
+
+        pipeline = [
+            {"name": "Orchestrator", "status": "Completed", "tone": "primary"},
+            {"name": "Triage", "status": "Completed", "tone": "primary"},
+            {"name": "Investigation", "status": "Completed", "tone": "primary"},
+            {"name": "Remediation Planner", "status": "Awaiting Approval", "tone": "warning"},
+            {"name": "Executor", "status": "Completed" if executed_count else "Pending", "tone": "primary" if executed_count else "muted"},
+            {"name": "Validation", "status": "Pending", "tone": "muted"},
+        ]
+
+        with db_session() as conn:
+            existing_apr = conn.execute(
+                """
+                SELECT id FROM approvals
+                WHERE incident_id = ? AND step_order = ? AND status IN ('Pending', 'Evidence Requested')
+                ORDER BY requested_at DESC LIMIT 1
+                """,
+                (inc_id, step_order),
+            ).fetchone()
+            if existing_apr:
+                next_approval_id = existing_apr["id"]
+            else:
+                inc_suffix = inc_id.split("-", 1)[1] if "-" in inc_id else inc_id
+                base_id = f"APR-{inc_suffix}-{step_order}"
+                next_approval_id = base_id
+                suffix = 2
+                while conn.execute("SELECT 1 FROM approvals WHERE id = ?", (next_approval_id,)).fetchone():
+                    next_approval_id = f"{base_id}-{suffix}"
+                    suffix += 1
+                conn.execute(
+                    """
+                    INSERT INTO approvals (
+                        id, incident_id, step_order, risk_tier, agent_short, title, rationale,
+                        expected_impact, rollback_plan, requested_at, requested_rel, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        next_approval_id,
+                        inc_id,
+                        step_order,
+                        risk_tier,
+                        "planner-01",
+                        gate_step["title"],
+                        gate_step.get("policy_label") or "Needs human approval",
+                        f"Awaiting operator approval before running {gate_step['tool_name']} on {service}",
+                        gate_step.get("rollback_spec") or "See step rollback specification",
+                        now_iso,
+                        "Just now",
+                        "Pending",
+                    ),
+                )
+
+            conn.execute(
+                "UPDATE incidents SET status = 'Awaiting Approval', assigned_agent = 'Remediation Planner', agent_short = 'planner-01', pipeline_json = ? WHERE id = ?",
+                (json.dumps(pipeline), inc_id),
+            )
+            if executed_count:
+                conn.execute(
+                    "INSERT INTO timeline_events (incident_id, agent_name, timestamp_utc, message, tool_call, tool_output, dot_tone) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (inc_id, "Executor", now_hms, f"Executed {executed_count} approved step(s) [{execution_mode}] before next gate", f'execute_plan(incident="{inc_id}", steps={executed_count})', f"→ {'; '.join(exec_outputs)}", "primary"),
+                )
+            conn.execute(
+                "INSERT INTO timeline_events (incident_id, agent_name, timestamp_utc, message, tool_call, tool_output, dot_tone) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (inc_id, "Remediation Planner", now_hms, f"Paused before Step {step_order} ({gate_step['tool_name']}); awaiting human approval", f'request_human_approval(incident="{inc_id}", tool="{gate_step["tool_name"]}", risk="{risk_tier}")', f"→ approval {next_approval_id} pending", "warning"),
+            )
+            self._record_transition(conn, inc_id, from_status, "Awaiting Approval", "planner-01", f"Paused at Step {step_order} ({gate_step['tool_name']})", now_iso)
+            transitions_traversed.append("Awaiting Approval")
+
+        self._bump_agents([
+            ("planner", "WARN", f"Paused {inc_id} at Step {step_order} awaiting approval"),
+        ])
+        self.audit.record_event(
+            incident_id=inc_id,
+            agent="Planner",
+            event_type="Approval",
+            risk_tier=risk_tier,
+            details=f"Requested operator sign-off for Step {step_order} ({gate_step['tool_name']}) on {service}",
+            actor="planner-01",
+            result="Blocked",
+            payload={
+                "incident": inc_id,
+                "approval_id": next_approval_id,
+                "step": step_order,
+                "policy": settings.policy_version,
+                "tool": gate_step["tool_name"],
+                "risk_tier": risk_tier.upper(),
+                "status": "AWAITING_HUMAN_APPROVAL",
+                "execution_mode": execution_mode,
+            },
+        )
+        self._insert_notification(f"{risk_tier}-risk action awaiting approval on {service}", inc_id, "warning")
+
+        return {
+            "status": "Awaiting Approval",
+            "approval_id": next_approval_id,
+            "validation_passed": False,
+            "ttr_seconds": None,
+            "ttr_display": "—",
+            "transitions": transitions_traversed,
+        }
+
     def _handle_failure_and_rollback(
         self,
         *,
@@ -1103,6 +1332,7 @@ class MultiAgentOrchestrator:
         execution_mode: str,
         actor: str,
         transitions_traversed: list[str],
+        attempted_mutating_steps: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         now_iso = utc_iso()
         now_hms = utc_hms()
@@ -1116,9 +1346,25 @@ class MultiAgentOrchestrator:
                 (inc_id, "Validation & Reporting" if from_status == "Validating" else "Executor", now_hms, f"{from_status} failed: {failure_reason}", f'health_probe(service="{service}")' if from_status == "Validating" else f'execute_plan(incident="{inc_id}")', f"→ {failure_reason}", "critical"),
             )
 
-        can_rollback = bool(executed_mutating_steps) and all(
+        attempted = attempted_mutating_steps if attempted_mutating_steps is not None else executed_mutating_steps
+        failed_attempted_steps = [
+            st for st in attempted
+            if st not in executed_mutating_steps
+        ]
+        failed_step_drifted = False
+        if failed_attempted_steps and execution_mode != "LIVE":
+            try:
+                failed_step_drifted = self.automation.has_state_drift(service, execution_mode=execution_mode)
+            except Exception:
+                failed_step_drifted = True
+
+        steps_to_reconcile = list(executed_mutating_steps)
+        if failed_step_drifted:
+            steps_to_reconcile.extend(failed_attempted_steps)
+
+        can_rollback = bool(steps_to_reconcile) and all(
             self.automation.has_verified_rollback(service, st, execution_mode=execution_mode)
-            for st in executed_mutating_steps
+            for st in steps_to_reconcile
         )
 
         rollback_restored = False
@@ -1179,7 +1425,17 @@ class MultiAgentOrchestrator:
                 details=f"{failure_reason}; auto-rolled back & paged SRE",
                 actor="validator-01",
                 result="Failed",
-                payload={"incident": inc_id, "service": service, "status": "ROLLED_BACK", "reason": failure_reason, "execution_mode": execution_mode},
+                payload={
+                    "incident": inc_id,
+                    "service": service,
+                    "status": "ROLLED_BACK",
+                    "reason": failure_reason,
+                    "execution_mode": execution_mode,
+                    "attempted_mutating_steps": [st["step_order"] for st in attempted],
+                    "completed_mutating_steps": [st["step_order"] for st in executed_mutating_steps],
+                    "reconciled_steps": [st["step_order"] for st in steps_to_reconcile],
+                    "failed_step_drifted": failed_step_drifted,
+                },
             )
             self._insert_notification(f"Auto-rollback triggered on {service} ({inc_id})", inc_id, "critical")
         else:
@@ -1229,7 +1485,18 @@ class MultiAgentOrchestrator:
                 details=f"{failure_reason}; escalated safely ({esc_reason})",
                 actor="orchestrator",
                 result="Failed",
-                payload={"incident": inc_id, "service": service, "status": "ESCALATED", "reason": failure_reason, "escalation_reason": esc_reason, "execution_mode": execution_mode},
+                payload={
+                    "incident": inc_id,
+                    "service": service,
+                    "status": "ESCALATED",
+                    "reason": failure_reason,
+                    "escalation_reason": esc_reason,
+                    "execution_mode": execution_mode,
+                    "attempted_mutating_steps": [st["step_order"] for st in attempted],
+                    "completed_mutating_steps": [st["step_order"] for st in executed_mutating_steps],
+                    "reconciled_steps": [st["step_order"] for st in steps_to_reconcile],
+                    "failed_step_drifted": failed_step_drifted,
+                },
             )
             self._insert_notification(f"Escalated {inc_id} on {service} after failure", inc_id, "critical")
 
@@ -1271,6 +1538,7 @@ class MultiAgentOrchestrator:
         execution_timeout_seconds: float | None = None,
         preset: dict[str, Any] | None = None,
         actor: str = "simulator-lab",
+        idempotency_owner_token: str | None = None,
     ) -> dict[str, Any]:
         ts_now = utc_hms()
         timeline: list[tuple[str, str, str, str, str, str]] = [
@@ -1338,7 +1606,16 @@ class MultiAgentOrchestrator:
             },
         }
 
-        with db_session() as conn:
+        tx_cm = immediate_tx() if (alert_fingerprint and idempotency_owner_token) else db_session()
+        with tx_cm as conn:
+            if alert_fingerprint and idempotency_owner_token:
+                assert_and_complete_in_tx(
+                    conn,
+                    fingerprint=alert_fingerprint,
+                    owner_token=idempotency_owner_token,
+                    incident_id=inc_id,
+                    now_iso=opened_at,
+                )
             conn.execute(
                 """
                 INSERT INTO incidents (
@@ -1509,7 +1786,7 @@ class MultiAgentOrchestrator:
         simulate_execution_failure: str | None = None,
         execution_timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
-        with db_session() as conn:
+        with immediate_tx() as conn:
             row = conn.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
             if not row:
                 raise ValueError(f"Approval {approval_id} not found")
@@ -1550,17 +1827,25 @@ class MultiAgentOrchestrator:
                     else exec_opts.get("execution_timeout_seconds")
                 )
 
-                conn.execute(
-                    "UPDATE approvals SET status = 'Approved', decided_by = ?, decision_note = ?, decided_at = ? WHERE id = ?",
+                apr_cur = conn.execute(
+                    """
+                    UPDATE approvals
+                    SET status = 'Approved', decided_by = ?, decision_note = ?, decided_at = ?
+                    WHERE id = ? AND status IN ('Pending', 'Evidence Requested')
+                    """,
                     (actor, note or "Operator approved remediation", now_iso, approval_id),
                 )
+                if apr_cur.rowcount != 1:
+                    raise ConflictError(f"Approval {approval_id} already decided or no longer pending")
+                inc_cur = conn.execute(
+                    "UPDATE incidents SET status = 'Approved' WHERE id = ? AND status = 'Awaiting Approval'",
+                    (inc_id,),
+                )
+                if inc_cur.rowcount != 1:
+                    raise ConflictError(f"Incident {inc_id} is no longer awaiting approval")
                 conn.execute(
                     "UPDATE remediation_steps SET status = 'Approved' WHERE incident_id = ? AND step_order = ?",
                     (inc_id, apr["step_order"]),
-                )
-                conn.execute(
-                    "UPDATE incidents SET status = 'Approved' WHERE id = ?",
-                    (inc_id,),
                 )
                 conn.execute(
                     "INSERT INTO timeline_events (incident_id, agent_name, timestamp_utc, message, tool_call, tool_output, dot_tone) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1569,24 +1854,39 @@ class MultiAgentOrchestrator:
                 self._record_transition(conn, inc_id, "Awaiting Approval", "Approved", actor, note or "Operator approved remediation", now_iso)
 
                 step_rows = conn.execute(
-                    "SELECT step_order, title, risk_tier, tool_name, policy_label, rollback_spec, status FROM remediation_steps WHERE incident_id = ? AND status NOT IN ('Executed', 'Rejected', 'Rolled Back') ORDER BY step_order ASC",
+                    "SELECT step_order, title, risk_tier, tool_name, policy_label, rollback_spec, status FROM remediation_steps WHERE incident_id = ? AND status IN ('Approved', 'Auto-Approved', 'Needs Approval') ORDER BY step_order ASC",
                     (inc_id,),
                 ).fetchall()
-                steps_to_run = [dict(r) for r in step_rows]
+                steps_to_run: list[dict[str, Any]] = []
+                next_gate_step: dict[str, Any] | None = None
+                for r in step_rows:
+                    step = dict(r)
+                    if step["status"] == "Needs Approval":
+                        next_gate_step = step
+                        break
+                    steps_to_run.append(step)
                 outcome_action = "approve"
 
             elif action == "reject":
-                conn.execute(
-                    "UPDATE approvals SET status = 'Rejected', decided_by = ?, decision_note = ?, decided_at = ? WHERE id = ?",
+                apr_cur = conn.execute(
+                    """
+                    UPDATE approvals
+                    SET status = 'Rejected', decided_by = ?, decision_note = ?, decided_at = ?
+                    WHERE id = ? AND status IN ('Pending', 'Evidence Requested')
+                    """,
                     (actor, note or "Operator rejected high-risk action", now_iso, approval_id),
                 )
+                if apr_cur.rowcount != 1:
+                    raise ConflictError(f"Approval {approval_id} already decided or no longer pending")
+                inc_cur = conn.execute(
+                    "UPDATE incidents SET status = 'Escalated', assigned_agent = 'Orchestrator', agent_short = 'orchestrator' WHERE id = ? AND status = 'Awaiting Approval'",
+                    (inc_id,),
+                )
+                if inc_cur.rowcount != 1:
+                    raise ConflictError(f"Incident {inc_id} is no longer awaiting approval")
                 conn.execute(
                     "UPDATE remediation_steps SET status = 'Rejected' WHERE incident_id = ? AND step_order = ?",
                     (inc_id, apr["step_order"]),
-                )
-                conn.execute(
-                    "UPDATE incidents SET status = 'Escalated', assigned_agent = 'Orchestrator', agent_short = 'orchestrator' WHERE id = ?",
-                    (inc_id,),
                 )
                 conn.execute(
                     "INSERT INTO timeline_events (incident_id, agent_name, timestamp_utc, message, tool_call, tool_output, dot_tone) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1596,10 +1896,16 @@ class MultiAgentOrchestrator:
                 outcome_action = "reject"
 
             else:
-                conn.execute(
-                    "UPDATE approvals SET status = 'Evidence Requested', decision_note = ? WHERE id = ?",
+                apr_cur = conn.execute(
+                    """
+                    UPDATE approvals
+                    SET status = 'Evidence Requested', decision_note = ?
+                    WHERE id = ? AND status IN ('Pending', 'Evidence Requested')
+                    """,
                     (note or "Operator requested additional diagnostic telemetry", approval_id),
                 )
+                if apr_cur.rowcount != 1:
+                    raise ConflictError(f"Approval {approval_id} already decided or no longer pending")
                 conn.execute(
                     "INSERT INTO timeline_events (incident_id, agent_name, timestamp_utc, message, tool_call, tool_output, dot_tone) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (inc_id, "Investigation Agent", now_hms, f"Operator {actor} requested additional evidence before approval.", f'collect_extra_telemetry(incident="{inc_id}")', "→ attached fresh iostat & pg_stat_activity snapshot", "primary"),
@@ -1629,8 +1935,9 @@ class MultiAgentOrchestrator:
                 simulate_validation_failure=sim_val_fail,
                 simulate_execution_failure=sim_exec_fail,
                 execution_timeout_seconds=timeout_s,
+                pause_for_approval_step=next_gate_step,
             )
-            return {
+            result = {
                 "approval_id": approval_id,
                 "incident_id": inc_id,
                 "status": "Approved",
@@ -1641,6 +1948,9 @@ class MultiAgentOrchestrator:
                 "transitions": ["Awaiting Approval", "Approved", *exec_outcome["transitions"]],
                 "audit": approval_audit,
             }
+            if exec_outcome.get("approval_id"):
+                result["next_approval_id"] = exec_outcome["approval_id"]
+            return result
 
         if outcome_action == "reject":
             self._mark_incident_notifications_read(inc_id)

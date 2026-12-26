@@ -1,14 +1,23 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from backend.app.config import settings
 
 
 class UserCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     full_name: str = Field(..., min_length=2, max_length=120)
     email: str = Field(..., min_length=3, max_length=254)
-    password: str = Field(..., min_length=1, max_length=256)
+    password: str = Field(..., min_length=1)
     role: str = Field(default="VIEWER")
     is_active: bool = True
     must_change_password: bool = True
+
+    @field_validator("password")
+    @classmethod
+    def _check_password_length(cls, value: str) -> str:
+        if len(value) > settings.max_password_length:
+            raise ValueError(f"Password must not exceed {settings.max_password_length} characters.")
+        return value
 
 
 class UserUpdateRequest(BaseModel):
@@ -27,7 +36,14 @@ class ProfileUpdateRequest(BaseModel):
 
 class AdminResetPasswordRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    temporary_password: str | None = Field(default=None, max_length=256)
+    temporary_password: str | None = Field(default=None)
+
+    @field_validator("temporary_password")
+    @classmethod
+    def _check_password_length(cls, value: str | None) -> str | None:
+        if value is not None and len(value) > settings.max_password_length:
+            raise ValueError(f"Password must not exceed {settings.max_password_length} characters.")
+        return value
 
 
 class UserStatsOut(BaseModel):

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ConsoleShell } from '../components/ConsoleShell';
 import { useAegis } from '../context/AegisContext';
+import { apiFetch } from '../services/apiClient';
 import { AuditEventType, AuditResult } from '../types/aegis';
 
 export const AuditTrailPage: React.FC = () => {
@@ -84,15 +85,25 @@ export const AuditTrailPage: React.FC = () => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
     if (isUnfiltered) {
-      const a = document.createElement('a');
-      a.href = '/api/audit/export.csv';
-      a.download = 'aegisops-audit-trail.csv';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      pushToast('CSV exported', `Downloaded ${totalAuditCount} hash-chained audit events.`, 'primary');
+      try {
+        const res = await apiFetch('/api/audit/export.csv');
+        if (!res.ok) throw new Error('Export denied');
+        const text = await res.text();
+        const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'aegisops-audit-trail.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        pushToast('CSV exported', `Downloaded ${totalAuditCount} hash-chained audit events.`, 'primary');
+      } catch {
+        pushToast('Export failed', 'Could not export authenticated CSV audit trail.', 'critical');
+      }
       return;
     }
     const header = ['Event ID', 'Timestamp', 'Incident', 'Agent', 'Event Type', 'Risk', 'Details', 'Actor', 'Result'];
@@ -442,7 +453,7 @@ export const AuditTrailPage: React.FC = () => {
         {/* Right Side: Integrity Card */}
         <aside
           aria-labelledby="integrity-heading"
-          className="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-md sticky top-24"
+          className="bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-md sticky top-6"
         >
           <header className="flex items-center gap-gutter-sm">
             <div className="p-2 rounded bg-primary-container border border-primary/30 text-primary shrink-0">

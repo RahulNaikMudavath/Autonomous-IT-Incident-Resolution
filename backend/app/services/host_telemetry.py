@@ -1,10 +1,13 @@
+from collections.abc import Callable
 import ctypes
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
 import socket
+import tempfile
 import time
 from typing import Any
 
@@ -127,7 +130,19 @@ class SandboxTargetManager:
         return json.loads(self.state_file.read_text(encoding="utf-8"))
 
     def _write_state(self, state: dict[str, Any]) -> None:
-        self.state_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        self.root.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(state, indent=2)
+        fd, tmp_name = tempfile.mkstemp(dir=str(self.root), prefix=".state.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
+                tmp_file.write(payload)
+            os.replace(tmp_name, self.state_file)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
     def _append_log(self, level: str, message: str) -> None:
         with self.main_log.open("a", encoding="utf-8") as f:
@@ -171,39 +186,57 @@ class SandboxTargetManager:
             for ln in tail
         ]
 
-    def capture_snapshot(self) -> dict[str, Any]:
+    def capture_snapshot(self, cancel_check: Callable[[], None] | None = None) -> dict[str, Any]:
+        if cancel_check is not None:
+            cancel_check()
         self.ensure_initialized()
         for existing in self.backups_dir.glob("*"):
+            if cancel_check is not None:
+                cancel_check()
             if existing.is_file():
                 existing.unlink()
         for f in self.logs_dir.glob("*.log.*"):
+            if cancel_check is not None:
+                cancel_check()
             shutil.copy2(f, self.backups_dir / f.name)
+        if cancel_check is not None:
+            cancel_check()
         shutil.copy2(self.state_file, self.backups_dir / "state.backup.json")
         return {"backup_files": len(list(self.backups_dir.glob("*")))}
 
-    def execute_action(self, tool_name: str) -> str:
+    def execute_action(self, tool_name: str, cancel_check: Callable[[], None] | None = None) -> str:
+        if cancel_check is not None:
+            cancel_check()
         self.ensure_initialized()
         state = self._read_state()
         if tool_name in ("fs_snapshot_readonly", "k8s_logs_snapshot", "vault_cert_verify", "query_logs", "inspect_host_volume"):
-            snap = self.capture_snapshot()
+            snap = self.capture_snapshot(cancel_check=cancel_check)
+            if cancel_check is not None:
+                cancel_check()
             self._append_log("INFO", f"{tool_name} backed up {snap['backup_files']} file(s) to backups/")
             return f"Captured real disk snapshot ({snap['backup_files']} backup file(s))"
 
         if tool_name == "ansible_acl_patch":
+            if cancel_check is not None:
+                cancel_check()
             self._append_log("INFO", "ansible_acl_patch verified sandbox log directory permissions")
             return "Verified directory ACL in sandbox_target/logs/"
 
         if tool_name == "ssh_purge_and_reload":
             if not list(self.backups_dir.glob("*")):
-                self.capture_snapshot()
+                self.capture_snapshot(cancel_check=cancel_check)
             removed = 0
             freed_bytes = 0
             for f in list(self.logs_dir.glob("*.log.*")):
+                if cancel_check is not None:
+                    cancel_check()
                 freed_bytes += f.stat().st_size
                 f.unlink()
                 removed += 1
             state["last_fault"] = None
             state["updated_at"] = _utc_now()
+            if cancel_check is not None:
+                cancel_check()
             self._write_state(state)
             self._append_log("INFO", f"Purged {removed} rotated archive(s) freeing {freed_bytes} bytes")
             return f"Purged {removed} real archive file(s) ({round(freed_bytes / 1024, 1)} KB freed)"
@@ -213,6 +246,8 @@ class SandboxTargetManager:
             state["cpu_pct"] = 34.5
             state["last_fault"] = None
             state["updated_at"] = _utc_now()
+            if cancel_check is not None:
+                cancel_check()
             self._write_state(state)
             self._append_log("INFO", f"Scaled sandbox worker replicas to {state['replica_count']}; CPU -> 34.5%")
             return f"Scaled sandbox replicas to {state['replica_count']}"
@@ -224,12 +259,30 @@ class SandboxTargetManager:
             state["tls_valid"] = 1
             state["last_fault"] = None
             state["updated_at"] = _utc_now()
+            if cancel_check is not None:
+                cancel_check()
             self._write_state(state)
             self._append_log("INFO", f"{tool_name} restored worker health; 5xx -> 0.0%")
             return f"Executed {tool_name} on sandbox-target"
 
+        if cancel_check is not None:
+            cancel_check()
         self._append_log("INFO", f"Executed {tool_name}")
         return f"Executed {tool_name} cleanly"
+
+    def has_snapshot_drift(self) -> bool:
+        """Return True if live sandbox state.json or archive files differ from the backup snapshot."""
+        self.ensure_initialized()
+        backup_state = self.backups_dir / "state.backup.json"
+        if not backup_state.exists():
+            return False
+        if not self.state_file.exists():
+            return True
+        if self.state_file.read_bytes() != backup_state.read_bytes():
+            return True
+        live_archives = {f.name: f.stat().st_size for f in self.logs_dir.glob("*.log.*") if f.is_file()}
+        backup_archives = {f.name: f.stat().st_size for f in self.backups_dir.glob("*.log.*") if f.is_file()}
+        return live_archives != backup_archives
 
     def rollback(self) -> dict[str, Any]:
         self.ensure_initialized()

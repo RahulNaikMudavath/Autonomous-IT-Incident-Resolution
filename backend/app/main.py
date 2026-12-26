@@ -19,6 +19,7 @@ DIST_DIR = BASE_DIR / "frontend" / "dist"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _ = settings.effective_jwt_secret
     seed_database(force=False)
     yield
 

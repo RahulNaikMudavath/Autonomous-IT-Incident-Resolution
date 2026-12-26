@@ -218,6 +218,12 @@ CREATE TABLE IF NOT EXISTS auth_token_history (
 
 CREATE INDEX IF NOT EXISTS idx_auth_token_history_family ON auth_token_history(token_family_id);
 
+CREATE TABLE IF NOT EXISTS auth_refresh_inflight (
+    token_hash TEXT PRIMARY KEY,
+    owner_token TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -248,6 +254,17 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
     hit_count INTEGER NOT NULL DEFAULT 1,
     first_seen_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ingestion_idempotency (
+    fingerprint TEXT PRIMARY KEY,
+    owner_token TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('ingest', 'webhook')),
+    status TEXT NOT NULL CHECK (status IN ('processing', 'completed')),
+    incident_id TEXT,
+    lease_expires_at REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS schema_migrations (

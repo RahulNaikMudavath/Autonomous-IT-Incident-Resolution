@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 import logging
 import smtplib
+import ssl
 from typing import Protocol
 
 from backend.app.config import settings
@@ -61,7 +62,8 @@ class EmailService:
 
         with smtplib.SMTP(settings.smtp_host.strip(), settings.smtp_port, timeout=10) as client:
             if settings.smtp_use_tls:
-                client.starttls()
+                tls_context = ssl.create_default_context()
+                client.starttls(context=tls_context)
             if settings.smtp_username:
                 client.login(settings.smtp_username, settings.smtp_password)
             client.send_message(msg)

@@ -5,7 +5,7 @@ import uuid
 
 from fastapi import HTTPException
 
-from backend.app.db.database import db_session
+from backend.app.db.database import db_session, immediate_tx
 from backend.app.services.audit import AuditService, utc_iso
 from backend.app.services.password_service import PasswordValidationError, hash_password
 from backend.app.services.session_service import session_service
@@ -224,10 +224,12 @@ class UserService:
         now_str = utc_iso()
         role_changed_from: str | None = None
         role_changed_to: str | None = None
+        email_changed = False
         deactivated = False
         activated = False
+        revoked_count = 0
 
-        with db_session() as conn:
+        with immediate_tx() as conn:
             target = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             if not target:
                 raise HTTPException(status_code=404, detail="User not found")
@@ -252,6 +254,7 @@ class UserService:
                     ).fetchone()
                     if dup:
                         raise HTTPException(status_code=409, detail="Email is already registered to another user.")
+                    email_changed = True
                 new_email = norm_email
 
             new_role = target["role"]
@@ -307,11 +310,24 @@ class UserService:
                     user_id,
                 ),
             )
+            if email_changed:
+                conn.execute(
+                    "UPDATE password_reset_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                    (now_str, user_id),
+                )
+            if deactivated:
+                revoked_count = session_service.revoke_all_user_sessions_in_tx(
+                    conn,
+                    user_id=user_id,
+                    reason="account_deactivated",
+                    now_str=now_str,
+                )
             updated_row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
 
         if deactivated:
-            session_service.revoke_all_user_sessions(
+            session_service.record_sessions_revoked_audit(
                 user_id=user_id,
+                count=revoked_count,
                 reason="account_deactivated",
                 actor_email=actor_email,
                 actor_id=actor_id,

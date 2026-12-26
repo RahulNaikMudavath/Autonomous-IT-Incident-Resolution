@@ -21,6 +21,14 @@ from backend.app.security.dependencies import (
     verify_webhook_auth,
 )
 from backend.app.services.host_telemetry import SandboxTargetManager, get_live_host_metrics
+from backend.app.services.idempotency import (
+    ReservationHeartbeat,
+    StaleReservationError,
+    claim_or_wait,
+    complete_reservation,
+    release_reservation,
+    upsert_webhook_delivery,
+)
 from backend.app.services.orchestrator import (
     ConflictError,
     MultiAgentOrchestrator,
@@ -741,38 +749,95 @@ def ingest_incident(
 ) -> dict[str, Any]:
     idem_key = (request.headers.get("idempotency-key") or "").strip()
     fp = hashlib.sha256(f"ingest:{idem_key}".encode("utf-8")).hexdigest() if idem_key else None
-    if fp:
-        with db_session() as conn:
-            existing = conn.execute(
-                "SELECT id, status, service FROM incidents WHERE alert_fingerprint = ? LIMIT 1",
-                (fp,),
-            ).fetchone()
-        if existing:
-            return {
-                "ok": True,
-                "deduplicated": True,
-                "incident": {
-                    "incident_id": existing["id"],
-                    "status": existing["status"],
-                    "service": existing["service"],
-                },
-            }
+    if not fp:
+        try:
+            result = orchestrator.ingest_custom_incident(
+                title=body.title,
+                service=body.service,
+                severity=body.severity,
+                raw_alerts=body.raw_alerts,
+                raw_logs=body.raw_logs,
+                require_human_approval=body.require_human_approval,
+                simulate_validation_failure=body.simulate_validation_failure,
+                simulate_execution_failure=body.simulate_execution_failure,
+                execution_mode=body.execution_mode,
+                alert_fingerprint=None,
+                actor=principal.display_name,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "incident": result}
+
+    claim = claim_or_wait(fingerprint=fp, source="ingest")
+    if claim.state == "existing" and claim.incident is not None:
+        return {
+            "ok": True,
+            "deduplicated": True,
+            "incident": claim.incident,
+        }
+    if claim.state != "claimed" or not claim.owner_token:
+        raise HTTPException(
+            status_code=409,
+            detail="Request with this Idempotency-Key is currently being processed. Please retry.",
+        )
+
+    owner_token = claim.owner_token
     try:
-        result = orchestrator.ingest_custom_incident(
-            title=body.title,
-            service=body.service,
-            severity=body.severity,
-            raw_alerts=body.raw_alerts,
-            raw_logs=body.raw_logs,
-            require_human_approval=body.require_human_approval,
-            simulate_validation_failure=body.simulate_validation_failure,
-            simulate_execution_failure=body.simulate_execution_failure,
-            execution_mode=body.execution_mode,
-            alert_fingerprint=fp,
-            actor=principal.display_name,
+        with ReservationHeartbeat(fingerprint=fp, owner_token=owner_token):
+            result = orchestrator.ingest_custom_incident(
+                title=body.title,
+                service=body.service,
+                severity=body.severity,
+                raw_alerts=body.raw_alerts,
+                raw_logs=body.raw_logs,
+                require_human_approval=body.require_human_approval,
+                simulate_validation_failure=body.simulate_validation_failure,
+                simulate_execution_failure=body.simulate_execution_failure,
+                execution_mode=body.execution_mode,
+                alert_fingerprint=fp,
+                actor=principal.display_name,
+                idempotency_owner_token=owner_token,
+            )
+    except StaleReservationError:
+        recovered = claim_or_wait(fingerprint=fp, source="ingest")
+        if recovered.state == "existing" and recovered.incident is not None:
+            return {"ok": True, "deduplicated": True, "incident": recovered.incident}
+        raise HTTPException(
+            status_code=409,
+            detail="Request with this Idempotency-Key is currently being processed. Please retry.",
         )
     except ValueError as exc:
+        recovered_inc_id = release_reservation(fingerprint=fp, owner_token=owner_token, source="ingest")
+        if recovered_inc_id:
+            with db_session() as conn:
+                rec = conn.execute(
+                    "SELECT id, status, service FROM incidents WHERE id = ?",
+                    (recovered_inc_id,),
+                ).fetchone()
+            if rec:
+                return {
+                    "ok": True,
+                    "deduplicated": True,
+                    "incident": {"incident_id": rec["id"], "status": rec["status"], "service": rec["service"]},
+                }
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        release_reservation(fingerprint=fp, owner_token=owner_token, source="ingest")
+        raise
+
+    if not complete_reservation(
+        fingerprint=fp,
+        owner_token=owner_token,
+        source="ingest",
+        incident_id=result["incident_id"],
+    ):
+        recovered = claim_or_wait(fingerprint=fp, source="ingest")
+        if recovered.state == "existing" and recovered.incident is not None:
+            return {"ok": True, "deduplicated": True, "incident": recovered.incident}
+        raise HTTPException(
+            status_code=409,
+            detail="Request with this Idempotency-Key is currently being processed. Please retry.",
+        )
     return {"ok": True, "incident": result}
 
 
@@ -1313,9 +1378,7 @@ def _compute_webhook_fingerprint(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-@router.post("/webhooks/alertmanager")
-async def receive_alertmanager_webhook(request: Request) -> dict[str, Any]:
-    raw_body = await request.body()
+def _process_alertmanager_webhook(request: Request, raw_body: bytes) -> dict[str, Any]:
     auth_method = verify_webhook_auth(request, raw_body)
 
     try:
@@ -1337,53 +1400,89 @@ async def receive_alertmanager_webhook(request: Request) -> dict[str, Any]:
     title = first.annotations.get("summary") or f"{first.labels.get('alertname', 'Alert')} on {service}"
 
     now_iso = utc_iso()
-    existing_payload = None
-    with db_session() as conn:
-        existing_delivery = conn.execute(
-            "SELECT * FROM webhook_deliveries WHERE fingerprint = ?",
-            (fp,),
-        ).fetchone()
-        if existing_delivery:
-            inc_id = existing_delivery["incident_id"]
-            new_hit_count = int(existing_delivery["hit_count"]) + 1
-            conn.execute(
-                "UPDATE webhook_deliveries SET hit_count = ?, last_seen_at = ? WHERE fingerprint = ?",
-                (new_hit_count, now_iso, fp),
+    if body.status.lower() == "resolved":
+        with db_session() as conn:
+            existing_delivery = conn.execute(
+                "SELECT incident_id, alert_status FROM webhook_deliveries WHERE fingerprint = ?",
+                (fp,),
+            ).fetchone()
+            inc_row = (
+                conn.execute("SELECT id, status, service FROM incidents WHERE id = ?", (existing_delivery["incident_id"],)).fetchone()
+                if existing_delivery
+                else conn.execute("SELECT id, status, service FROM incidents WHERE alert_fingerprint = ? LIMIT 1", (fp,)).fetchone()
             )
-            inc_row = conn.execute("SELECT id, status, service FROM incidents WHERE id = ?", (inc_id,)).fetchone()
-            existing_payload = {
-                "inc_id": inc_id,
-                "hit_count": new_hit_count,
-                "status": inc_row["status"] if inc_row else existing_delivery["alert_status"],
-                "service": inc_row["service"] if inc_row else service,
+        if existing_delivery or inc_row:
+            inc_id = inc_row["id"] if inc_row else existing_delivery["incident_id"]
+            inc_status = inc_row["status"] if inc_row else existing_delivery["alert_status"]
+            inc_service = inc_row["service"] if inc_row else service
+            hit_count = upsert_webhook_delivery(
+                fingerprint=fp,
+                receiver=body.receiver,
+                incident_id=inc_id,
+                alert_status=inc_status,
+                now_iso=now_iso,
+                increment_on_conflict=True,
+            )
+            audit_service.record_event(
+                incident_id=inc_id,
+                agent="Triage",
+                event_type="Evidence",
+                risk_tier="Low",
+                details=f"Deduplicated duplicate Alertmanager webhook delivery for {inc_id}",
+                actor=f"webhook:{body.receiver}({auth_method})",
+                result="Success",
+                payload={"fingerprint": fp, "incident_id": inc_id, "hit_count": hit_count},
+            )
+            return {
+                "ok": True,
+                "deduplicated": True,
+                "receiver": body.receiver,
+                "fingerprint": fp,
+                "incident_id": inc_id,
+                "incident": {"incident_id": inc_id, "status": inc_status, "service": inc_service},
             }
+        return {"ok": True, "deduplicated": False, "acknowledged": True, "status": "resolved", "receiver": body.receiver}
 
-    if existing_payload:
+    claim = claim_or_wait(
+        fingerprint=fp,
+        source="webhook",
+        check_webhook_delivery=True,
+        fallback_service=service,
+    )
+    if claim.state == "existing" and claim.incident is not None:
+        inc_info = claim.incident
+        hit_count = upsert_webhook_delivery(
+            fingerprint=fp,
+            receiver=body.receiver,
+            incident_id=inc_info["incident_id"],
+            alert_status=inc_info["status"],
+            now_iso=now_iso,
+            increment_on_conflict=True,
+        )
         audit_service.record_event(
-            incident_id=existing_payload["inc_id"],
+            incident_id=inc_info["incident_id"],
             agent="Triage",
             event_type="Evidence",
             risk_tier="Low",
-            details=f"Deduplicated duplicate Alertmanager webhook delivery for {existing_payload['inc_id']}",
+            details=f"Deduplicated duplicate Alertmanager webhook delivery for {inc_info['incident_id']}",
             actor=f"webhook:{body.receiver}({auth_method})",
             result="Success",
-            payload={"fingerprint": fp, "incident_id": existing_payload["inc_id"], "hit_count": existing_payload["hit_count"]},
+            payload={"fingerprint": fp, "incident_id": inc_info["incident_id"], "hit_count": hit_count},
         )
         return {
             "ok": True,
             "deduplicated": True,
             "receiver": body.receiver,
             "fingerprint": fp,
-            "incident_id": existing_payload["inc_id"],
-            "incident": {
-                "incident_id": existing_payload["inc_id"],
-                "status": existing_payload["status"],
-                "service": existing_payload["service"],
-            },
+            "incident_id": inc_info["incident_id"],
+            "incident": inc_info,
         }
 
-    if body.status.lower() == "resolved":
-        return {"ok": True, "deduplicated": False, "acknowledged": True, "status": "resolved", "receiver": body.receiver}
+    if claim.state != "claimed" or not claim.owner_token:
+        raise HTTPException(
+            status_code=409,
+            detail="Webhook with this fingerprint is currently being processed. Please retry.",
+        )
 
     raw_alerts = [
         f"{a.labels.get('alertname', 'Alert')}: {a.annotations.get('summary') or a.annotations.get('description') or 'firing'}"
@@ -1394,25 +1493,146 @@ async def receive_alertmanager_webhook(request: Request) -> dict[str, Any]:
         for a in body.alerts
         if a.annotations.get("description")
     ]
-    result = orchestrator.ingest_custom_incident(
-        title=title,
-        service=service,
-        severity=sev,
-        raw_alerts=raw_alerts,
-        raw_logs=raw_logs,
-        require_human_approval=True,
-        alert_fingerprint=fp,
-        actor=f"webhook:{body.receiver}({auth_method})",
-    )
-    with db_session() as conn:
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO webhook_deliveries (fingerprint, receiver, incident_id, alert_status, hit_count, first_seen_at, last_seen_at)
-            VALUES (?, ?, ?, ?, 1, ?, ?)
-            """,
-            (fp, body.receiver, result["incident_id"], result["status"], now_iso, now_iso),
+    owner_token = claim.owner_token
+    try:
+        with ReservationHeartbeat(fingerprint=fp, owner_token=owner_token):
+            result = orchestrator.ingest_custom_incident(
+                title=title,
+                service=service,
+                severity=sev,
+                raw_alerts=raw_alerts,
+                raw_logs=raw_logs,
+                require_human_approval=True,
+                alert_fingerprint=fp,
+                actor=f"webhook:{body.receiver}({auth_method})",
+                idempotency_owner_token=owner_token,
+            )
+    except StaleReservationError:
+        recovered = claim_or_wait(
+            fingerprint=fp,
+            source="webhook",
+            check_webhook_delivery=True,
+            fallback_service=service,
         )
+        if recovered.state == "existing" and recovered.incident is not None:
+            inc_info = recovered.incident
+            hit_count = upsert_webhook_delivery(
+                fingerprint=fp,
+                receiver=body.receiver,
+                incident_id=inc_info["incident_id"],
+                alert_status=inc_info["status"],
+                now_iso=now_iso,
+                increment_on_conflict=True,
+            )
+            audit_service.record_event(
+                incident_id=inc_info["incident_id"],
+                agent="Triage",
+                event_type="Evidence",
+                risk_tier="Low",
+                details=f"Deduplicated duplicate Alertmanager webhook delivery for {inc_info['incident_id']}",
+                actor=f"webhook:{body.receiver}({auth_method})",
+                result="Success",
+                payload={"fingerprint": fp, "incident_id": inc_info["incident_id"], "hit_count": hit_count},
+            )
+            return {
+                "ok": True,
+                "deduplicated": True,
+                "receiver": body.receiver,
+                "fingerprint": fp,
+                "incident_id": inc_info["incident_id"],
+                "incident": inc_info,
+            }
+        raise HTTPException(
+            status_code=409,
+            detail="Webhook with this fingerprint is currently being processed. Please retry.",
+        )
+    except Exception:
+        recovered_inc_id = release_reservation(fingerprint=fp, owner_token=owner_token, source="webhook")
+        if recovered_inc_id:
+            with db_session() as conn:
+                rec = conn.execute(
+                    "SELECT id, status, service FROM incidents WHERE id = ?",
+                    (recovered_inc_id,),
+                ).fetchone()
+            if rec:
+                upsert_webhook_delivery(
+                    fingerprint=fp,
+                    receiver=body.receiver,
+                    incident_id=rec["id"],
+                    alert_status=rec["status"],
+                    now_iso=now_iso,
+                    increment_on_conflict=True,
+                )
+                return {
+                    "ok": True,
+                    "deduplicated": True,
+                    "receiver": body.receiver,
+                    "fingerprint": fp,
+                    "incident_id": rec["id"],
+                    "incident": {"incident_id": rec["id"], "status": rec["status"], "service": rec["service"]},
+                }
+        raise
+
+    if not complete_reservation(
+        fingerprint=fp,
+        owner_token=owner_token,
+        source="webhook",
+        incident_id=result["incident_id"],
+    ):
+        recovered = claim_or_wait(
+            fingerprint=fp,
+            source="webhook",
+            check_webhook_delivery=True,
+            fallback_service=service,
+        )
+        if recovered.state == "existing" and recovered.incident is not None:
+            inc_info = recovered.incident
+            hit_count = upsert_webhook_delivery(
+                fingerprint=fp,
+                receiver=body.receiver,
+                incident_id=inc_info["incident_id"],
+                alert_status=inc_info["status"],
+                now_iso=now_iso,
+                increment_on_conflict=True,
+            )
+            audit_service.record_event(
+                incident_id=inc_info["incident_id"],
+                agent="Triage",
+                event_type="Evidence",
+                risk_tier="Low",
+                details=f"Deduplicated duplicate Alertmanager webhook delivery for {inc_info['incident_id']}",
+                actor=f"webhook:{body.receiver}({auth_method})",
+                result="Success",
+                payload={"fingerprint": fp, "incident_id": inc_info["incident_id"], "hit_count": hit_count},
+            )
+            return {
+                "ok": True,
+                "deduplicated": True,
+                "receiver": body.receiver,
+                "fingerprint": fp,
+                "incident_id": inc_info["incident_id"],
+                "incident": inc_info,
+            }
+        raise HTTPException(
+            status_code=409,
+            detail="Webhook with this fingerprint is currently being processed. Please retry.",
+        )
+
+    upsert_webhook_delivery(
+        fingerprint=fp,
+        receiver=body.receiver,
+        incident_id=result["incident_id"],
+        alert_status=result["status"],
+        now_iso=now_iso,
+        increment_on_conflict=True,
+    )
     return {"ok": True, "deduplicated": False, "fingerprint": fp, "receiver": body.receiver, "incident": result}
+
+
+@router.post("/webhooks/alertmanager")
+async def receive_alertmanager_webhook(request: Request) -> dict[str, Any]:
+    raw_body = await request.body()
+    return await asyncio.to_thread(_process_alertmanager_webhook, request, raw_body)
 
 
 @router.get("/system/status")

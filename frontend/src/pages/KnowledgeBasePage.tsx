@@ -3,6 +3,7 @@ import { Check, Copy, Plus, Search, X } from 'lucide-react';
 import { RiskBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
 import { useAegis } from '../context/AegisContext';
+import { apiFetch } from '../services/apiClient';
 import { KnowledgeCategory, KnowledgeDoc } from '../types/aegis';
 
 type TabFilter = 'All' | KnowledgeCategory;
@@ -63,7 +64,7 @@ export const KnowledgeBasePage: React.FC = () => {
     const timer = window.setTimeout(async () => {
       try {
         const params = new URLSearchParams({ q: query, category: activeTab });
-        const res = await fetch(`/api/kb?${params.toString()}`, { signal: controller.signal });
+        const res = await apiFetch(`/api/kb?${params.toString()}`, { signal: controller.signal });
         if (!res.ok) return;
         const data = await res.json();
         const rows = Array.isArray(data.results) ? data.results : Array.isArray(data.items) ? data.items : null;

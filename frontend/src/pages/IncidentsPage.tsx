@@ -34,8 +34,12 @@ const SEVERITY_RANK: Record<Severity, number> = {
 };
 
 const STATUS_RANK: Record<IncidentStatus, number> = {
-  'Awaiting Approval': 5,
+  'Awaiting Approval': 8,
+  Executing: 7,
+  Validating: 6,
+  Approved: 5,
   Investigating: 4,
+  Failed: 3,
   Escalated: 3,
   'Rolled Back': 2,
   Resolved: 1,
@@ -268,39 +272,39 @@ export const IncidentsPage: React.FC = () => {
     badgeTone: string;
     count: number;
   }> = [
-    {
-      status: 'Investigating',
-      title: 'Investigating',
-      dotColor: 'bg-warning',
-      titleTone: 'text-on-surface',
-      badgeTone: 'bg-warning-container border-warning/30 text-on-warning-container',
-      count: counts.investigating,
-    },
-    {
-      status: 'Awaiting Approval',
-      title: 'Awaiting Approval',
-      dotColor: 'bg-warning',
-      titleTone: 'text-warning',
-      badgeTone: 'bg-warning-container border-warning/30 text-on-warning-container',
-      count: counts.awaiting,
-    },
-    {
-      status: 'Resolved',
-      title: 'Resolved',
-      dotColor: 'bg-primary',
-      titleTone: 'text-primary',
-      badgeTone: 'bg-primary-container border-primary/30 text-on-primary-container',
-      count: counts.resolved,
-    },
-    {
-      status: 'Escalated',
-      title: 'Escalated',
-      dotColor: 'bg-critical',
-      titleTone: 'text-critical',
-      badgeTone: 'bg-critical-container border-critical/30 text-on-critical-container',
-      count: counts.escalated,
-    },
-  ];
+      {
+        status: 'Investigating',
+        title: 'Investigating',
+        dotColor: 'bg-warning',
+        titleTone: 'text-on-surface',
+        badgeTone: 'bg-warning-container border-warning/30 text-on-warning-container',
+        count: counts.investigating,
+      },
+      {
+        status: 'Awaiting Approval',
+        title: 'Awaiting Approval',
+        dotColor: 'bg-warning',
+        titleTone: 'text-warning',
+        badgeTone: 'bg-warning-container border-warning/30 text-on-warning-container',
+        count: counts.awaiting,
+      },
+      {
+        status: 'Resolved',
+        title: 'Resolved',
+        dotColor: 'bg-primary',
+        titleTone: 'text-primary',
+        badgeTone: 'bg-primary-container border-primary/30 text-on-primary-container',
+        count: counts.resolved,
+      },
+      {
+        status: 'Escalated',
+        title: 'Escalated',
+        dotColor: 'bg-critical',
+        titleTone: 'text-critical',
+        badgeTone: 'bg-critical-container border-critical/30 text-on-critical-container',
+        count: counts.escalated,
+      },
+    ];
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -451,11 +455,10 @@ export const IncidentsPage: React.FC = () => {
               type="button"
               onClick={() => setViewMode('table')}
               aria-pressed={viewMode === 'table'}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-                viewMode === 'table'
-                  ? 'bg-primary-container text-primary'
-                  : 'text-on-surface-muted hover:text-on-surface'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${viewMode === 'table'
+                ? 'bg-primary-container text-primary'
+                : 'text-on-surface-muted hover:text-on-surface'
+                }`}
             >
               <Table2 className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Table</span>
@@ -464,11 +467,10 @@ export const IncidentsPage: React.FC = () => {
               type="button"
               onClick={() => setViewMode('board')}
               aria-pressed={viewMode === 'board'}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-                viewMode === 'board'
-                  ? 'bg-primary-container text-primary'
-                  : 'text-on-surface-muted hover:text-on-surface'
-              }`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${viewMode === 'board'
+                ? 'bg-primary-container text-primary'
+                : 'text-on-surface-muted hover:text-on-surface'
+                }`}
             >
               <Columns3 className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Board</span>
@@ -488,11 +490,10 @@ export const IncidentsPage: React.FC = () => {
                 type="button"
                 aria-pressed={selectedSeverities.length === 0}
                 onClick={() => setSelectedSeverities([])}
-                className={`px-2.5 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-                  selectedSeverities.length === 0
-                    ? 'bg-surface-elevated border-primary/50 text-on-surface'
-                    : 'bg-background border-border text-on-surface-muted hover:text-on-surface'
-                }`}
+                className={`px-2.5 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${selectedSeverities.length === 0
+                  ? 'bg-surface-elevated border-primary/50 text-on-surface'
+                  : 'bg-background border-border text-on-surface-muted hover:text-on-surface'
+                  }`}
               >
                 All
               </button>
@@ -502,10 +503,10 @@ export const IncidentsPage: React.FC = () => {
                   sev === 'Critical'
                     ? 'bg-critical-container border-critical text-critical'
                     : sev === 'High'
-                    ? 'bg-warning-container border-warning text-warning'
-                    : sev === 'Medium'
-                    ? 'bg-surface-elevated border-on-surface-muted text-on-surface'
-                    : 'bg-primary-container border-primary text-primary';
+                      ? 'bg-warning-container border-warning text-warning'
+                      : sev === 'Medium'
+                        ? 'bg-surface-elevated border-on-surface-muted text-on-surface'
+                        : 'bg-primary-container border-primary text-primary';
 
                 return (
                   <button
@@ -513,11 +514,10 @@ export const IncidentsPage: React.FC = () => {
                     type="button"
                     aria-pressed={active}
                     onClick={() => toggleSeverity(sev)}
-                    className={`px-2.5 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-                      active
-                        ? activeTone
-                        : 'bg-background border-border text-on-surface-muted hover:text-on-surface'
-                    }`}
+                    className={`px-2.5 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${active
+                      ? activeTone
+                      : 'bg-background border-border text-on-surface-muted hover:text-on-surface'
+                      }`}
                   >
                     {sev}
                   </button>
@@ -552,11 +552,10 @@ export const IncidentsPage: React.FC = () => {
                       type="button"
                       aria-pressed={active}
                       onClick={() => setDateRange(preset.id)}
-                      className={`px-2.5 py-1 rounded-sm font-mono text-mono-sm transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'bg-primary-container text-primary'
-                          : 'text-on-surface-muted hover:text-on-surface'
-                      }`}
+                      className={`px-2.5 py-1 rounded-sm font-mono text-mono-sm transition-colors whitespace-nowrap shrink-0 ${active
+                        ? 'bg-primary-container text-primary'
+                        : 'text-on-surface-muted hover:text-on-surface'
+                        }`}
                     >
                       {preset.label}
                     </button>
@@ -611,11 +610,10 @@ export const IncidentsPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setStatusFilter('all')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-            statusFilter === 'all'
-              ? 'bg-surface-elevated border-primary/50 text-on-surface'
-              : 'bg-surface border-border text-on-surface hover:bg-surface-elevated'
-          }`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${statusFilter === 'all'
+            ? 'bg-surface-elevated border-primary/50 text-on-surface'
+            : 'bg-surface border-border text-on-surface hover:bg-surface-elevated'
+            }`}
         >
           <span>All</span>
           <span className="font-mono text-mono-sm text-on-surface-muted tabular-nums">
@@ -628,11 +626,10 @@ export const IncidentsPage: React.FC = () => {
           onClick={() =>
             setStatusFilter(statusFilter === 'Investigating' ? 'all' : 'Investigating')
           }
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-            statusFilter === 'Investigating'
-              ? 'bg-warning-container border-warning text-on-warning-container'
-              : 'bg-warning-container border-warning/30 text-on-warning-container hover:border-warning/60'
-          }`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${statusFilter === 'Investigating'
+            ? 'bg-warning-container border-warning text-on-warning-container'
+            : 'bg-warning-container border-warning/30 text-on-warning-container hover:border-warning/60'
+            }`}
         >
           <span>Investigating</span>
           <span className="font-mono text-mono-sm tabular-nums">{counts.investigating}</span>
@@ -643,11 +640,10 @@ export const IncidentsPage: React.FC = () => {
           onClick={() =>
             setStatusFilter(statusFilter === 'Awaiting Approval' ? 'all' : 'Awaiting Approval')
           }
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-            statusFilter === 'Awaiting Approval'
-              ? 'bg-warning-container border-warning text-warning'
-              : 'bg-transparent border-warning/60 text-warning hover:bg-warning-container/40'
-          }`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${statusFilter === 'Awaiting Approval'
+            ? 'bg-warning-container border-warning text-warning'
+            : 'bg-transparent border-warning/60 text-warning hover:bg-warning-container/40'
+            }`}
         >
           <span>Awaiting Approval</span>
           <span className="font-mono text-mono-sm tabular-nums">{counts.awaiting}</span>
@@ -656,11 +652,10 @@ export const IncidentsPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setStatusFilter(statusFilter === 'Resolved' ? 'all' : 'Resolved')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-            statusFilter === 'Resolved'
-              ? 'bg-primary-container border-primary text-on-primary-container'
-              : 'bg-primary-container border-primary/30 text-on-primary-container hover:border-primary/60'
-          }`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${statusFilter === 'Resolved'
+            ? 'bg-primary-container border-primary text-on-primary-container'
+            : 'bg-primary-container border-primary/30 text-on-primary-container hover:border-primary/60'
+            }`}
         >
           <span>Resolved</span>
           <span className="font-mono text-mono-sm tabular-nums">{counts.resolved}</span>
@@ -669,11 +664,10 @@ export const IncidentsPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setStatusFilter(statusFilter === 'Escalated' ? 'all' : 'Escalated')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-            statusFilter === 'Escalated'
-              ? 'bg-critical-container border-critical text-on-critical-container'
-              : 'bg-critical-container border-critical/30 text-on-critical-container hover:border-critical/60'
-          }`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${statusFilter === 'Escalated'
+            ? 'bg-critical-container border-critical text-on-critical-container'
+            : 'bg-critical-container border-critical/30 text-on-critical-container hover:border-critical/60'
+            }`}
         >
           <span>Escalated</span>
           <span className="font-mono text-mono-sm tabular-nums">{counts.escalated}</span>
@@ -682,11 +676,10 @@ export const IncidentsPage: React.FC = () => {
         <button
           type="button"
           onClick={() => setStatusFilter(statusFilter === 'Rolled Back' ? 'all' : 'Rolled Back')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${
-            statusFilter === 'Rolled Back'
-              ? 'bg-critical-container border-critical text-on-critical-container'
-              : 'bg-critical-container border-critical/30 text-on-critical-container hover:border-critical/60'
-          }`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded border font-label text-label-md transition-colors whitespace-nowrap shrink-0 ${statusFilter === 'Rolled Back'
+            ? 'bg-critical-container border-critical text-on-critical-container'
+            : 'bg-critical-container border-critical/30 text-on-critical-container hover:border-critical/60'
+            }`}
         >
           <span>Rolled Back</span>
           <span className="font-mono text-mono-sm tabular-nums">{counts.rolledBack}</span>
@@ -884,9 +877,8 @@ export const IncidentsPage: React.FC = () => {
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap">
                         <span
-                          className={`font-mono text-mono-sm tabular-nums ${
-                            inc.status === 'Resolved' ? 'text-primary' : 'text-on-surface-muted'
-                          }`}
+                          className={`font-mono text-mono-sm tabular-nums ${inc.status === 'Resolved' ? 'text-primary' : 'text-on-surface-muted'
+                            }`}
                         >
                           {inc.ttr}
                         </span>
@@ -1050,13 +1042,12 @@ export const IncidentsPage: React.FC = () => {
                       key={inc.id}
                       type="button"
                       onClick={() => navigate('incident-detail', inc.id)}
-                      className={`text-left bg-background border rounded p-3 flex flex-col gap-2 transition-colors ${
-                        col.status === 'Awaiting Approval'
-                          ? 'border-warning/40 hover:border-warning'
-                          : col.status === 'Escalated'
+                      className={`text-left bg-background border rounded p-3 flex flex-col gap-2 transition-colors ${col.status === 'Awaiting Approval'
+                        ? 'border-warning/40 hover:border-warning'
+                        : col.status === 'Escalated'
                           ? 'border-critical/40 hover:border-critical'
                           : 'border-border hover:border-on-surface-muted/40'
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center justify-between w-full gap-2">
                         <span className="font-mono text-mono-sm text-primary">{inc.id}</span>

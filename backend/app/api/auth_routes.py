@@ -90,8 +90,10 @@ def refresh_session(request: Request, response: Response) -> dict[str, Any]:
             user_agent=request.headers.get("user-agent"),
             correlation_id=correlation_id,
         )
-    except HTTPException:
-        clear_auth_cookies(response, request)
+    except HTTPException as exc:
+        # Preserve the winning response's refresh cookie on concurrent cross-worker refresh conflicts.
+        if exc.status_code != 409:
+            clear_auth_cookies(response, request)
         raise
 
     csrf_token = generate_csrf_token()

@@ -294,7 +294,7 @@ export const AgentsPage: React.FC = () => {
         {drawerOpen && selectedAgent && (
           <aside
             aria-label="Agent Activity Drawer"
-            className="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-md sticky top-24"
+            className="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-md sticky top-6"
           >
             <header className="flex items-start justify-between gap-gutter-sm border-b border-border pb-gutter-sm">
               <div className="flex flex-col gap-1">
