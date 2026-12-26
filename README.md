@@ -26,8 +26,16 @@ python -m venv .venv
 pip install -r requirements.txt
 copy .env.example .env   # Optionally set GEMINI_API_KEY
 
-# 3. Run Full-Stack Server (UI + API on port 8000)
+# 3. Provision Initial Administrator (no default credentials exist)
+python -m backend.app.scripts.create_admin
+
+# 4. Run Full-Stack Server (UI + API on port 8000)
 uvicorn backend.app.main:app --reload --port 8000
 ```
 
 Open `http://127.0.0.1:8000` in your browser (or run `npm run dev` inside `frontend/` for Vite HMR on port `3000` proxied to FastAPI on `8000`).
+
+### Authentication & Initial Administrator Setup
+- All operational endpoints require enterprise authentication (`ADMIN`, `OPERATOR`, `ANALYST`, `VIEWER`), using **Argon2id** password hashing (minimum 15 characters), short-lived **JWT** access tokens kept in memory, and rotating **HttpOnly** refresh sessions backed by SQLite.
+- Before signing in on a fresh database, configure `.env` from `.env.example` (set a strong `AUTH_JWT_SECRET`) and run `python -m backend.app.scripts.create_admin` to interactively create the first `ADMIN` account.
+- Public self-registration is disabled. Additional users, roles, and administrator-assisted password resets are managed from `#/users` by an authenticated `ADMIN`.
