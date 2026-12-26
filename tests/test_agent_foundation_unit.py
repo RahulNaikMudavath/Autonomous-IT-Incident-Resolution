@@ -233,12 +233,16 @@ def test_registry_register_duplicate_unknown_and_disabled():
 
     meta = reg.get_metadata("triage_correlation")
     assert meta.name == "Triage & Correlation Agent"
-    assert meta.version == "0.2.0"
+    assert meta.version == "0.4.0"
     assert meta.capabilities == [
         "input_validation",
         "execution_tracking",
         "incident_ingestion",
         "incident_normalization",
+        "incident_classification",
+        "rule_based_classification",
+        "explainable_classification",
+        "confidence_scoring",
     ]
     assert meta.foundation_stage is True
 
@@ -322,7 +326,7 @@ def test_triage_skeleton_execution_and_validation():
     validated = agent.validate_output(out, ctx)
     assert validated.status == ExecutionStatus.SUCCEEDED
     assert validated.agent_id == "triage_correlation"
-    assert validated.agent_version == "0.2.0"
+    assert validated.agent_version == "0.4.0"
     assert validated.confidence is None
     assert validated.error is None
     assert validated.result["input_validated"] is True
@@ -330,7 +334,9 @@ def test_triage_skeleton_execution_and_validation():
     assert validated.result["normalized_incident"]["incident_id"] == "INC-2041"
     assert validated.result["normalized_incident"]["source"] == "manual"
     assert validated.result["triage_status"] == "not_implemented"
-    assert validated.result["classification"] is None
+    assert validated.result["classification"]["schema_version"] == "1.0"
+    assert validated.result["classification"]["taxonomy_version"] == "1.0.0"
+    assert validated.result["classification"]["category"] in ("UNKNOWN", "DATABASE", "NETWORK")
     assert validated.result["severity"] is None
     assert validated.result["priority"] is None
     assert validated.result["correlated_incident_ids"] == []
