@@ -375,16 +375,27 @@ class SessionService:
             return None, None
         rt_hash = sha256_token(raw_refresh_token)
         now_str = utc_iso()
-        with self._tx_lock, db_session() as conn:
+        with self._tx_lock, immediate_tx() as conn:
             sess = conn.execute(
                 "SELECT id, user_id, revoked_at FROM auth_sessions WHERE refresh_token_hash = ?",
                 (rt_hash,),
             ).fetchone()
             if not sess:
+                # Resolve stale refresh tokens rotated concurrently to the same underlying session.
+                sess = conn.execute(
+                    """
+                    SELECT s.id, s.user_id, s.revoked_at
+                    FROM auth_token_history h
+                    JOIN auth_sessions s ON s.id = h.session_id
+                    WHERE h.token_hash = ?
+                    """,
+                    (rt_hash,),
+                ).fetchone()
+            if not sess:
                 return None, None
             if sess["revoked_at"] is None:
                 conn.execute(
-                    "UPDATE auth_sessions SET revoked_at = ?, revoke_reason = ? WHERE id = ?",
+                    "UPDATE auth_sessions SET revoked_at = ?, revoke_reason = ? WHERE id = ? AND revoked_at IS NULL",
                     (now_str, reason, sess["id"]),
                 )
             return sess["id"], sess["user_id"]
