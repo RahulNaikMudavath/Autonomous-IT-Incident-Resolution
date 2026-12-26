@@ -56,7 +56,18 @@ _SECRET_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _REDACTED = "[REDACTED]"
 _AGENT_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
-_SAFE_SOURCE_VALUES = frozenset({"manual", "api", "webhook", "system", "test"})
+_SAFE_SOURCE_VALUES = frozenset(
+    {
+        "manual",
+        "database",
+        "alertmanager",
+        "webhook",
+        "simulation",
+        "api",
+        "system",
+        "test",
+    }
+)
 
 
 def utc_now() -> datetime:

@@ -47,6 +47,17 @@ class AgentExecutionRepository:
             ).fetchone()
         return row is not None
 
+    def get_incident_by_id(self, incident_id: str) -> dict[str, Any] | None:
+        """Read-only lookup returning authoritative incident fields from SQLite."""
+        with db_session() as conn:
+            row = conn.execute(
+                "SELECT * FROM incidents WHERE id = ? LIMIT 1",
+                (incident_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return dict(row)
+
     def get_by_id(self, execution_id: str) -> dict[str, Any] | None:
         with db_session() as conn:
             row = conn.execute(
