@@ -1555,7 +1555,7 @@ def test_migration_is_atomic_and_retries_cleanly_after_interruption(tmp_path: Pa
     assert conn.execute("PRAGMA foreign_keys;").fetchone()[0] == 1
     assert not conn.in_transaction
     versions = {r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()}
-    assert versions == {1, 2, 3, 4, 5}
+    assert versions == {1, 2, 3, 4, 5, 6}
     assert conn.execute("SELECT COUNT(*) FROM incidents WHERE id = 'INC-ATOMIC-1'").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM remediation_steps WHERE incident_id = 'INC-ATOMIC-1'").fetchone()[0] == 1
     conn.close()
