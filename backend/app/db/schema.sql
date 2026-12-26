@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     service TEXT NOT NULL,
     service_detail TEXT NOT NULL,
     severity TEXT NOT NULL CHECK (severity IN ('Low', 'Medium', 'High', 'Critical')),
-    status TEXT NOT NULL CHECK (status IN ('Investigating', 'Awaiting Approval', 'Resolved', 'Rolled Back', 'Escalated')),
+    status TEXT NOT NULL CHECK (status IN ('Investigating', 'Awaiting Approval', 'Approved', 'Executing', 'Validating', 'Resolved', 'Rolled Back', 'Escalated', 'Failed')),
     assigned_agent TEXT NOT NULL,
     agent_short TEXT NOT NULL,
     ttr_seconds INTEGER,
@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS incidents (
     date_bucket TEXT NOT NULL DEFAULT '24h' CHECK (date_bucket IN ('24h', '7d', '30d')),
     resolved_at TEXT,
     is_simulated INTEGER NOT NULL DEFAULT 0,
+    execution_mode TEXT NOT NULL DEFAULT 'DEMO',
+    alert_fingerprint TEXT,
     summary_text TEXT,
     pipeline_json TEXT NOT NULL DEFAULT '[]',
     evidence_json TEXT NOT NULL DEFAULT '{}',
@@ -50,7 +52,7 @@ CREATE TABLE IF NOT EXISTS remediation_steps (
     tool_name TEXT NOT NULL,
     policy_label TEXT NOT NULL,
     rollback_spec TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Auto-Approved', 'Needs Approval', 'Approved', 'Executed', 'Rejected', 'Rolled Back'))
+    status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Auto-Approved', 'Needs Approval', 'Approved', 'Executing', 'Executed', 'Rejected', 'Rolled Back', 'Failed', 'Skipped'))
 );
 
 CREATE TABLE IF NOT EXISTS approvals (
@@ -167,5 +169,107 @@ CREATE TABLE IF NOT EXISTS service_telemetry (
     recent_logs_json TEXT NOT NULL DEFAULT '[]',
     snapshot_json TEXT,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    full_name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('ADMIN', 'OPERATOR', 'ANALYST', 'VIEWER')),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT,
+    last_login_at TEXT,
+    password_changed_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    created_by TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    refresh_token_hash TEXT NOT NULL,
+    token_family_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at TEXT,
+    revoke_reason TEXT,
+    ip_address TEXT,
+    user_agent TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_family ON auth_sessions(token_family_id);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_rt_hash ON auth_sessions(refresh_token_hash);
+
+CREATE TABLE IF NOT EXISTS auth_token_history (
+    token_hash TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES auth_sessions(id) ON DELETE CASCADE,
+    token_family_id TEXT NOT NULL,
+    used_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_token_history_family ON auth_token_history(token_family_id);
+
+CREATE TABLE IF NOT EXISTS auth_refresh_inflight (
+    token_hash TEXT PRIMARY KEY,
+    owner_token TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_reset_tokens_user ON password_reset_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_reset_tokens_hash ON password_reset_tokens(token_hash);
+
+CREATE TABLE IF NOT EXISTS incident_transitions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    fingerprint TEXT PRIMARY KEY,
+    receiver TEXT NOT NULL,
+    incident_id TEXT NOT NULL,
+    alert_status TEXT NOT NULL,
+    hit_count INTEGER NOT NULL DEFAULT 1,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ingestion_idempotency (
+    fingerprint TEXT PRIMARY KEY,
+    owner_token TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('ingest', 'webhook')),
+    status TEXT NOT NULL CHECK (status IN ('processing', 'completed')),
+    incident_id TEXT,
+    lease_expires_at REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    migration_name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
 );
 

@@ -1,8 +1,70 @@
+import os
 from pathlib import Path
+import secrets
+import threading
+import time
+from typing import Literal
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+ExecutionMode = Literal["DEMO", "SANDBOX", "LIVE"]
+_JWT_SECRET_CACHE_LOCK = threading.Lock()
+_JWT_SECRET_CACHE: dict[Path, str] = {}
+
+
+def _load_or_create_shared_jwt_secret(secret_path: Path) -> str:
+    """Persist and share a fallback JWT signing secret next to the database."""
+    resolved = secret_path.resolve()
+    with _JWT_SECRET_CACHE_LOCK:
+        cached = _JWT_SECRET_CACHE.get(resolved)
+        if cached:
+            return cached
+
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    secret_value: str | None = None
+    for _ in range(10):
+        try:
+            fd = os.open(str(resolved), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            try:
+                existing = resolved.read_text(encoding="utf-8").strip()
+            except OSError:
+                time.sleep(0.01)
+                continue
+            if existing:
+                secret_value = existing
+                break
+            time.sleep(0.01)
+            continue
+        else:
+            generated = secrets.token_urlsafe(48)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(generated)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except Exception:
+                try:
+                    resolved.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
+            secret_value = generated
+            break
+
+    if not secret_value:
+        existing = resolved.read_text(encoding="utf-8").strip()
+        if existing:
+            secret_value = existing
+        else:
+            raise RuntimeError(f"Failed to initialize shared JWT secret at {resolved}")
+
+    with _JWT_SECRET_CACHE_LOCK:
+        _JWT_SECRET_CACHE[resolved] = secret_value
+    return secret_value
 
 
 class Settings(BaseSettings):
@@ -15,10 +77,88 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     app_env: str = "simulated"
+    execution_mode: ExecutionMode = "DEMO"
+    isolated_test_mode: bool = False
+    execution_timeout_seconds: float = 15.0
     database_path: str = str(BASE_DIR / "backend" / "data" / "aegisops.db")
     policy_version: str = "v2.4-strict"
     default_operator_name: str = "Alex Kim"
     default_operator_initials: str = "AK"
 
+    # Enterprise Authentication & Session Security
+    auth_jwt_secret: str = ""
+    auth_secret: str = ""  # Backward-compatible alias if set in older env files
+    auth_jwt_algorithm: str = "HS256"
+    auth_jwt_issuer: str = "aegisops"
+    auth_jwt_audience: str = "aegisops-console"
+    auth_access_token_minutes: int = 15
+    auth_refresh_token_days: int = 7
+    auth_password_reset_minutes: int = 15
+    auth_max_failed_attempts: int = 5
+    auth_lockout_minutes: int = 15
+    auth_cookie_secure: bool = False
+    auth_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000"
+    auth_trusted_proxies: str = "127.0.0.1,::1"
+
+    # Argon2id Hashing Parameters
+    argon2_time_cost: int = 3
+    argon2_memory_cost: int = 65536
+    argon2_parallelism: int = 4
+    min_password_length: int = 15
+    max_password_length: int = 256
+
+    # SMTP Email Delivery Configuration
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_use_tls: bool = True
+    app_base_url: str = "http://localhost:8000"
+
+    # Machine Webhook Authentication
+    alertmanager_webhook_secret: str = ""
+    webhook_secret: str = ""
+
+    @field_validator("execution_mode", mode="before")
+    @classmethod
+    def _normalize_execution_mode(cls, value: str) -> str:
+        norm = (value or "DEMO").strip().upper()
+        if norm not in ("DEMO", "SANDBOX", "LIVE"):
+            raise ValueError("execution_mode must be DEMO, SANDBOX, or LIVE")
+        return norm
+
+    @field_validator("auth_jwt_algorithm", mode="before")
+    @classmethod
+    def _validate_jwt_alg(cls, value: str) -> str:
+        norm = (value or "HS256").strip().upper()
+        if norm not in ("HS256", "HS384", "HS512"):
+            raise ValueError("auth_jwt_algorithm must be HS256, HS384, or HS512")
+        return norm
+
+    @property
+    def effective_jwt_secret(self) -> str:
+        configured = (self.auth_jwt_secret or self.auth_secret).strip()
+        if configured:
+            return configured
+        secret_path = Path(self.database_path).resolve().parent / ".jwt_secret"
+        return _load_or_create_shared_jwt_secret(secret_path)
+
+    @property
+    def effective_webhook_secret(self) -> str:
+        return self.alertmanager_webhook_secret or self.webhook_secret
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.auth_allowed_origins.split(",") if o.strip()]
+
+    @property
+    def trusted_proxies_set(self) -> set[str]:
+        return {p.strip() for p in self.auth_trusted_proxies.split(",") if p.strip()}
+
 
 settings = Settings()
+if settings.auth_jwt_secret and not settings.auth_secret:
+    settings.auth_secret = settings.auth_jwt_secret
+elif settings.auth_secret and not settings.auth_jwt_secret:
+    settings.auth_jwt_secret = settings.auth_secret

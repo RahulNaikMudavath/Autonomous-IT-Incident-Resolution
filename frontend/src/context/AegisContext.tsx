@@ -6,6 +6,7 @@ import {
   AuditVerificationResult,
   DashboardStats,
   EvaluationData,
+  ExecutionMode,
   HostTelemetry,
   Incident,
   KnowledgeDoc,
@@ -16,6 +17,8 @@ import {
   Severity,
   SimulatorScenario,
 } from '../types/aegis';
+import { apiFetch } from '../services/apiClient';
+import { useAuth } from './AuthContext';
 
 export interface ToastMessage {
   id: string;
@@ -46,6 +49,9 @@ interface AegisContextValue {
   isLoading: boolean;
   geminiLive: boolean;
   integrityVerified: boolean;
+  executionMode: ExecutionMode;
+  setExecutionMode: (mode: ExecutionMode) => Promise<boolean>;
+  authFetch: (input: string, init?: RequestInit) => Promise<Response>;
   notifications: NotificationItem[];
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
@@ -57,8 +63,8 @@ interface AegisContextValue {
   headHash: string;
   approveApproval: (approvalId: string, note?: string) => void;
   rejectApproval: (approvalId: string, note?: string) => void;
-  approveIncidentGate: (incidentId: string, note?: string) => void;
-  rejectIncidentGate: (incidentId: string, note?: string) => void;
+  approveIncidentGate: (incidentId: string, note?: string) => Promise<string | null>;
+  rejectIncidentGate: (incidentId: string, note?: string) => Promise<string | null>;
   requestMoreEvidence: (incidentId: string) => void;
   escalateIncident: (incidentId: string) => void;
   rollbackIncident: (incidentId: string) => void;
@@ -101,8 +107,17 @@ interface AegisContextValue {
 const AegisContext = createContext<AegisContextValue | null>(null);
 
 function parseHash(): NavigationState {
-  const raw = window.location.hash.replace(/^#/, '') || '/';
+  const fullHash = window.location.hash.replace(/^#/, '') || '/';
+  const raw = fullHash.split('?')[0] || '/';
   if (raw === '/' || raw === '') return { route: 'landing', incidentId: 'INC-2041' };
+  if (raw === '/login') return { route: 'login', incidentId: 'INC-2041' };
+  if (raw === '/forgot-password') return { route: 'forgot-password', incidentId: 'INC-2041' };
+  if (raw === '/reset-password') return { route: 'reset-password', incidentId: 'INC-2041' };
+  if (raw === '/change-password') return { route: 'change-password', incidentId: 'INC-2041' };
+  if (raw === '/users') return { route: 'users', incidentId: 'INC-2041' };
+  if (raw === '/profile') return { route: 'profile', incidentId: 'INC-2041' };
+  if (raw === '/sessions') return { route: 'sessions', incidentId: 'INC-2041' };
+  if (raw === '/unauthorized') return { route: 'unauthorized', incidentId: 'INC-2041' };
   if (raw === '/dashboard') return { route: 'dashboard', incidentId: 'INC-2041' };
   if (raw === '/incidents') return { route: 'incidents', incidentId: 'INC-2041' };
   if (raw.startsWith('/incidents/')) {
@@ -122,6 +137,22 @@ function routeToHash(route: RoutePath, incidentId?: string): string {
   switch (route) {
     case 'landing':
       return '#/';
+    case 'login':
+      return '#/login';
+    case 'forgot-password':
+      return '#/forgot-password';
+    case 'reset-password':
+      return '#/reset-password';
+    case 'change-password':
+      return '#/change-password';
+    case 'users':
+      return '#/users';
+    case 'profile':
+      return '#/profile';
+    case 'sessions':
+      return '#/sessions';
+    case 'unauthorized':
+      return '#/unauthorized';
     case 'dashboard':
       return '#/dashboard';
     case 'incidents':
@@ -157,6 +188,12 @@ function nowFullUtc(): string {
 }
 
 export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    isInitializing: authInitializing,
+    isAuthenticated,
+    mustChangePassword,
+    setForbiddenNotifier,
+  } = useAuth();
   const initialNav = parseHash();
   const [route, setRoute] = useState<RoutePath>(initialNav.route);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string>(initialNav.incidentId);
@@ -174,10 +211,27 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [geminiLive, setGeminiLive] = useState<boolean>(false);
   const [integrityVerified, setIntegrityVerified] = useState<boolean>(true);
+  const [executionMode, setExecutionModeState] = useState<ExecutionMode>('DEMO');
   const [backendHeadHash, setBackendHeadHash] = useState<string | null>(null);
   const [backendAuditTotal, setBackendAuditTotal] = useState<number | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const clearOperationalState = useCallback(() => {
+    setIncidents([]);
+    setApprovals([]);
+    setAuditEvents([]);
+    setAgents([]);
+    setKbDocs([]);
+    setTelemetry([]);
+    setHostTelemetry(null);
+    setSandboxStatus(null);
+    setDashboardStats(null);
+    setEvaluationData(null);
+    setBackendHeadHash(null);
+    setBackendAuditTotal(null);
+    setNotifications([]);
+  }, []);
 
   const applyBootstrapPayload = useCallback((data: Record<string, any>) => {
     if (Array.isArray(data.incidents)) setIncidents(data.incidents);
@@ -195,11 +249,22 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (typeof data.integrity?.verified === 'boolean') setIntegrityVerified(data.integrity.verified);
     if (typeof data.integrity?.total_events === 'number') setBackendAuditTotal(data.integrity.total_events);
     if (typeof data.gemini_live === 'boolean') setGeminiLive(data.gemini_live);
+    if (
+      data.execution_mode === 'DEMO' ||
+      data.execution_mode === 'SANDBOX' ||
+      data.execution_mode === 'LIVE'
+    ) {
+      setExecutionModeState(data.execution_mode);
+    }
   }, []);
 
   const syncFromBackend = useCallback(async () => {
+    if (authInitializing || !isAuthenticated || mustChangePassword) {
+      setIsLoading(false);
+      return;
+    }
     try {
-      const res = await fetch('/api/bootstrap');
+      const res = await apiFetch('/api/bootstrap');
       if (!res.ok) return;
       const data = await res.json();
       applyBootstrapPayload(data);
@@ -208,11 +273,22 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } finally {
       setIsLoading(false);
     }
-  }, [applyBootstrapPayload]);
+  }, [applyBootstrapPayload, authInitializing, isAuthenticated, mustChangePassword]);
 
   useEffect(() => {
-    void syncFromBackend();
-  }, [syncFromBackend]);
+    if (authInitializing) return;
+    if (!isAuthenticated) {
+      clearOperationalState();
+      setIsLoading(false);
+      return;
+    }
+    if (!mustChangePassword) {
+      setIsLoading(true);
+      void syncFromBackend();
+    } else {
+      setIsLoading(false);
+    }
+  }, [authInitializing, isAuthenticated, mustChangePassword, clearOperationalState, syncFromBackend]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -253,6 +329,44 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     []
   );
 
+  const authFetch = useCallback(
+    async (input: string, init: RequestInit = {}): Promise<Response> => {
+      return apiFetch(input, { ...init, retryOn401: false });
+    },
+    []
+  );
+
+  useEffect(() => {
+    setForbiddenNotifier((detail) => {
+      pushToast('Permission denied', detail, 'critical');
+    });
+    return () => setForbiddenNotifier(null);
+  }, [pushToast, setForbiddenNotifier]);
+
+  const setExecutionMode = useCallback(
+    async (mode: ExecutionMode): Promise<boolean> => {
+      try {
+        const res = await authFetch('/api/system/execution-mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ execution_mode: mode }),
+        });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data.execution_mode) {
+          setExecutionModeState(data.execution_mode as ExecutionMode);
+        }
+        pushToast('Execution mode updated', `Active environment mode: ${data.execution_mode || mode}.`, 'primary');
+        await syncFromBackend();
+        return true;
+      } catch {
+        pushToast('Mode switch failed', 'Could not update execution mode.', 'critical');
+        return false;
+      }
+    },
+    [authFetch, pushToast, syncFromBackend]
+  );
+
   const appendAudit = useCallback((event: Omit<AuditEvent, 'id' | 'timestamp' | 'dateBucket'>) => {
     setAuditEvents((prev) => {
       const nextNum = 98403 + prev.length;
@@ -266,188 +380,88 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, []);
 
-  const markIncidentResolved = useCallback(
-    (incidentId: string, actor = 'Alex Kim', viaApproval = true) => {
-      const ts = nowUtcTime();
-      setIncidents((prev) =>
-        prev.map((inc) => {
-          if (inc.id !== incidentId) return inc;
-          return {
-            ...inc,
-            status: 'Resolved',
-            needsApproval: false,
-            assignedAgent: 'Validation & Reporting',
-            assignedAgentId: 'validation',
-            agentShortId: 'validator-01',
-            ttr: inc.ttr === '—' ? '4m 12s' : inc.ttr,
-            pipeline: inc.pipeline.map((step) => ({ ...step, status: 'Completed' })),
-            remediationPlan: inc.remediationPlan.map((step) => ({
-              ...step,
-              executed: true,
-              policyNote: step.requiresApproval ? `Approved by ${actor}` : step.policyNote,
-            })),
-            timeline: [
-              ...inc.timeline,
-              {
-                id: `tl-exec-${Date.now()}`,
-                agent: 'Executor Agent',
-                timestamp: ts,
-                summary: viaApproval
-                  ? `Operator ${actor} approved gated remediation step; Executor applied change cleanly.`
-                  : 'Executor applied automated remediation step under policy.',
-                toolName: 'execute_remediation_step',
-                toolCall: `execute_remediation_step(incident="${inc.id}", approved_by="${actor}")\n→ exit_code=0; rollback checkpoint retained`,
-                status: 'ok',
-              },
-              {
-                id: `tl-val-${Date.now() + 1}`,
-                agent: 'Validation & Reporting',
-                timestamp: ts,
-                summary: 'Post-execution SLO health probes passed; incident marked Resolved.',
-                toolName: 'slo_verify',
-                toolCall: `slo_verify(incident="${inc.id}", service="${inc.service}")\n→ all health checks nominal (PASS)`,
-                status: 'ok',
-              },
-            ],
-            validation: {
-              ...inc.validation,
-              verified: true,
-              note: 'All post-execution health probes passed for 5 consecutive minutes.',
-            },
-          };
-        })
-      );
-
-      setAgents((prev) =>
-        prev.map((ag) => {
-          if (ag.id === 'executor' || ag.id === 'validation') {
-            return {
-              ...ag,
-              status: 'Healthy',
-              tasks: ag.tasks + 1,
-              logs: [
-                {
-                  time: ts.replace(' UTC', ''),
-                  level: 'INFO',
-                  text:
-                    ag.id === 'executor'
-                      ? `Executed approved remediation for ${incidentId}`
-                      : `Verified SLO recovery on ${incidentId}`,
-                },
-                ...ag.logs,
-              ],
-            };
-          }
-          return ag;
-        })
-      );
-
-      setNotifications((prev) =>
-        prev.map((n) => (n.incidentId === incidentId ? { ...n, read: true } : n))
-      );
-    },
-    []
-  );
-
   const approveIncidentGate = useCallback(
-    (incidentId: string, note = '') => {
-      const targetApproval = approvals.find((a) => a.incidentId === incidentId);
-      setApprovals((prev) => prev.filter((a) => a.incidentId !== incidentId));
-      markIncidentResolved(incidentId, 'Alex Kim', true);
-      appendAudit({
-        incidentId,
-        agent: 'Executor',
-        agentKey: 'executor',
-        eventType: 'Approval',
-        risk: targetApproval?.risk || 'High',
-        details: `Operator Alex Kim approved remediation for ${incidentId}` + (note ? ` (${note})` : ''),
-        actor: 'Alex Kim',
-        result: 'Success',
-        payload: {
-          incident: incidentId,
-          approved_by: 'Alex Kim',
-          note,
-          policy: 'v2.4-strict',
-          execution: 'COMPLETED',
-        },
-      });
-      pushToast(`Approved ${incidentId}`, 'Executor completed the gated step and verified SLO recovery.', 'primary');
-      void fetch(`/api/incidents/${encodeURIComponent(incidentId)}/decide`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'approve', actor: 'Alex Kim', note }),
-      })
-        .then(() => syncFromBackend())
-        .catch(() => {});
+    async (incidentId: string, note = ''): Promise<string | null> => {
+      try {
+        const res = await authFetch(`/api/incidents/${encodeURIComponent(incidentId)}/decide`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'approve', note }),
+        });
+        if (!res.ok) {
+          if (res.status !== 401 && res.status !== 403) {
+            let detail = 'Approval failed.';
+            try {
+              const err = await res.json();
+              if (err?.detail) detail = String(err.detail);
+            } catch {
+              // ignore parse error
+            }
+            pushToast(`Approval error (${incidentId})`, detail, 'critical');
+          }
+          await syncFromBackend();
+          return null;
+        }
+        const data = await res.json();
+        const incStatus = (data.incident_status as string) || 'Resolved';
+        if (incStatus === 'Resolved') {
+          pushToast(
+            `Resolved ${incidentId}`,
+            `Approved remediation executed and health probes passed${data.ttr_display ? ` (${data.ttr_display})` : ''}.`,
+            'primary'
+          );
+        } else if (incStatus === 'Rolled Back') {
+          pushToast(
+            `Rolled back ${incidentId}`,
+            'Execution or validation failed; automatic rollback restored baseline.',
+            'critical'
+          );
+        } else {
+          pushToast(
+            `${incidentId}: ${incStatus}`,
+            'Remediation did not pass validation and was escalated safely.',
+            'critical'
+          );
+        }
+        await syncFromBackend();
+        return incStatus;
+      } catch {
+        pushToast(`Approval error (${incidentId})`, 'Could not reach approval endpoint.', 'critical');
+        return null;
+      }
     },
-    [approvals, appendAudit, markIncidentResolved, pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const rejectIncidentGate = useCallback(
-    (incidentId: string, note = '') => {
-      const ts = nowUtcTime();
-      setApprovals((prev) => prev.filter((a) => a.incidentId !== incidentId));
-      setIncidents((prev) =>
-        prev.map((inc) => {
-          if (inc.id !== incidentId) return inc;
-          return {
-            ...inc,
-            status: 'Escalated',
-            needsApproval: false,
-            assignedAgent: 'Orchestrator',
-            assignedAgentId: 'orchestrator',
-            pipeline: inc.pipeline.map((step) =>
-              step.id === 'planner' ? { ...step, status: 'Failed' } : step
-            ),
-            timeline: [
-              ...inc.timeline,
-              {
-                id: `tl-rej-${Date.now()}`,
-                agent: 'Human Operator (Alex Kim)',
-                timestamp: ts,
-                summary: `Rejected proposed high-risk action${note ? ` (${note})` : ''}; incident escalated to on-call SRE.`,
-                toolName: 'reject_human_approval',
-                toolCall: `reject_human_approval(incident="${incidentId}", operator="Alex Kim")\n→ execution halted; paged sre-primary`,
-                status: 'critical',
-              },
-            ],
-          };
-        })
-      );
-      appendAudit({
-        incidentId,
-        agent: 'Planner',
-        agentKey: 'planner',
-        eventType: 'Approval',
-        risk: 'High',
-        details: `Operator Alex Kim rejected high-risk remediation on ${incidentId}; escalated` + (note ? ` (${note})` : ''),
-        actor: 'Alex Kim',
-        result: 'Blocked',
-        payload: {
-          incident: incidentId,
-          decision: 'REJECTED',
-          operator: 'Alex Kim',
-          note,
-          escalated_to: 'sre-primary',
-        },
-      });
-      pushToast(`Rejected ${incidentId}`, 'Execution blocked and incident escalated to on-call SRE.', 'critical');
-      void fetch(`/api/incidents/${encodeURIComponent(incidentId)}/decide`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'reject', actor: 'Alex Kim', note }),
-      })
-        .then(() => syncFromBackend())
-        .catch(() => {});
+    async (incidentId: string, note = ''): Promise<string | null> => {
+      try {
+        const res = await authFetch(`/api/incidents/${encodeURIComponent(incidentId)}/decide`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'reject', note }),
+        });
+        if (!res.ok) {
+          await syncFromBackend();
+          return null;
+        }
+        const data = await res.json();
+        pushToast(`Rejected ${incidentId}`, 'Execution blocked and incident escalated to on-call SRE.', 'critical');
+        await syncFromBackend();
+        return (data.incident_status as string) || 'Escalated';
+      } catch {
+        pushToast(`Reject error (${incidentId})`, 'Could not reach approval endpoint.', 'critical');
+        return null;
+      }
     },
-    [appendAudit, pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const approveApproval = useCallback(
     (approvalId: string, note?: string) => {
       const found = approvals.find((a) => a.id === approvalId);
       if (!found) return;
-      approveIncidentGate(found.incidentId, note);
+      void approveIncidentGate(found.incidentId, note);
     },
     [approvals, approveIncidentGate]
   );
@@ -456,172 +470,65 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     (approvalId: string, note?: string) => {
       const found = approvals.find((a) => a.id === approvalId);
       if (!found) return;
-      rejectIncidentGate(found.incidentId, note);
+      void rejectIncidentGate(found.incidentId, note);
     },
     [approvals, rejectIncidentGate]
   );
 
   const requestMoreEvidence = useCallback(
     (incidentId: string) => {
-      const ts = nowUtcTime();
-      setIncidents((prev) =>
-        prev.map((inc) => {
-          if (inc.id !== incidentId) return inc;
-          return {
-            ...inc,
-            timeline: [
-              ...inc.timeline,
-              {
-                id: `tl-ev-${Date.now()}`,
-                agent: 'Investigation Agent',
-                timestamp: ts,
-                summary:
-                  'Collected supplemental kernel I/O & inode diagnostics requested by operator Alex Kim.',
-                toolName: 'collect_deep_diagnostics',
-                toolCall: `collect_deep_diagnostics(service="${inc.service}", include_strace=true)\n→ inode_usage=41%, open_fds=1,420, lock_contention=none`,
-                status: 'ok',
-              },
-            ],
-          };
-        })
-      );
-      appendAudit({
-        incidentId,
-        agent: 'Investigation',
-        agentKey: 'investigation',
-        eventType: 'Evidence',
-        risk: 'Low',
-        details: `Collected supplemental diagnostics on ${incidentId} per operator request`,
-        actor: 'investigator-02',
-        result: 'Success',
-        payload: {
-          incident: incidentId,
-          requested_by: 'Alex Kim',
-          tool: 'collect_deep_diagnostics',
-        },
-      });
-      pushToast('Supplemental evidence collected', `Added fresh diagnostic trace to ${incidentId} timeline.`, 'primary');
-      void fetch(`/api/incidents/${encodeURIComponent(incidentId)}/decide`, {
+      void authFetch(`/api/incidents/${encodeURIComponent(incidentId)}/decide`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'request_evidence', actor: 'Alex Kim' }),
+        body: JSON.stringify({ action: 'request_evidence' }),
       })
-        .then(() => syncFromBackend())
-        .catch(() => {});
+        .then(async (res) => {
+          if (!res.ok) return;
+          pushToast('Supplemental evidence collected', `Added fresh diagnostic trace to ${incidentId} timeline.`, 'primary');
+          await syncFromBackend();
+        })
+        .catch(() => { });
     },
-    [appendAudit, pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const escalateIncident = useCallback(
     (incidentId: string) => {
-      const ts = nowUtcTime();
-      setApprovals((prev) => prev.filter((a) => a.incidentId !== incidentId));
-      setIncidents((prev) =>
-        prev.map((inc) => {
-          if (inc.id !== incidentId) return inc;
-          return {
-            ...inc,
-            status: 'Escalated',
-            needsApproval: false,
-            assignedAgent: 'Orchestrator',
-            assignedAgentId: 'orchestrator',
-            timeline: [
-              ...inc.timeline,
-              {
-                id: `tl-esc-${Date.now()}`,
-                agent: 'Orchestrator',
-                timestamp: ts,
-                summary: 'Escalated incident manually to on-call SRE primary.',
-                toolName: 'escalate_to_sre',
-                toolCall: `escalate_to_sre(incident="${incidentId}", triggered_by="Alex Kim")\n→ paged sre-primary`,
-                status: 'critical',
-              },
-            ],
-          };
-        })
-      );
-      appendAudit({
-        incidentId,
-        agent: 'Orchestrator',
-        agentKey: 'orchestrator',
-        eventType: 'Decision',
-        risk: 'Medium',
-        details: `Escalated ${incidentId} to on-call SRE`,
-        actor: 'Alex Kim',
-        result: 'Success',
-        payload: {
-          incident: incidentId,
-          escalated_to: 'sre-primary',
-          actor: 'Alex Kim',
-        },
-      });
-      pushToast(`Escalated ${incidentId}`, 'Incident handed off to sre-primary.', 'warning');
-      void fetch(`/api/incidents/${encodeURIComponent(incidentId)}/escalate`, {
+      void authFetch(`/api/incidents/${encodeURIComponent(incidentId)}/escalate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actor: 'Alex Kim' }),
+        body: JSON.stringify({}),
       })
-        .then(() => syncFromBackend())
-        .catch(() => {});
+        .then(async (res) => {
+          if (!res.ok) return;
+          pushToast(`Escalated ${incidentId}`, 'Incident handed off to sre-primary.', 'warning');
+          await syncFromBackend();
+        })
+        .catch(() => { });
     },
-    [appendAudit, pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const rollbackIncident = useCallback(
     (incidentId: string) => {
-      const ts = nowUtcTime();
-      setApprovals((prev) => prev.filter((a) => a.incidentId !== incidentId));
-      setIncidents((prev) =>
-        prev.map((inc) => {
-          if (inc.id !== incidentId) return inc;
-          return {
-            ...inc,
-            status: 'Rolled Back',
-            needsApproval: false,
-            assignedAgent: 'Executor',
-            assignedAgentId: 'executor',
-            ttr: inc.ttr === '—' ? '5m 10s' : inc.ttr,
-            pipeline: inc.pipeline.map((step) => ({ ...step, status: 'Completed' })),
-            timeline: [
-              ...inc.timeline,
-              {
-                id: `tl-rb-${Date.now()}`,
-                agent: 'Executor Agent',
-                timestamp: ts,
-                summary: 'Executed pre-computed rollback plan and restored prior snapshot state.',
-                toolName: 'execute_rollback',
-                toolCall: `execute_rollback(incident="${incidentId}", operator="Alex Kim")\n→ state restored cleanly`,
-                status: 'critical',
-              },
-            ],
-          };
-        })
-      );
-      appendAudit({
-        incidentId,
-        agent: 'Executor',
-        agentKey: 'executor',
-        eventType: 'Outcome',
-        risk: 'High',
-        details: `Executed rollback for ${incidentId}`,
-        actor: 'Alex Kim',
-        result: 'Success',
-        payload: {
-          incident: incidentId,
-          action: 'ROLLBACK_EXECUTED',
-          operator: 'Alex Kim',
-        },
-      });
-      pushToast(`Rolled back ${incidentId}`, 'Pre-computed snapshot restored cleanly.', 'warning');
-      void fetch(`/api/incidents/${encodeURIComponent(incidentId)}/rollback`, {
+      void authFetch(`/api/incidents/${encodeURIComponent(incidentId)}/rollback`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actor: 'Alex Kim' }),
+        body: JSON.stringify({}),
       })
-        .then(() => syncFromBackend())
-        .catch(() => {});
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.status === 'Escalated') {
+            pushToast(`Escalated ${incidentId}`, 'No verified rollback procedure existed; escalated safely.', 'critical');
+          } else {
+            pushToast(`Rolled back ${incidentId}`, 'Verified rollback restored prior baseline.', 'warning');
+          }
+          await syncFromBackend();
+        })
+        .catch(() => { });
     },
-    [appendAudit, pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const injectSimulatedIncident = useCallback(
@@ -653,11 +560,11 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         service,
         serviceDetail: `${service} (Simulated Cluster Node)`,
         severity,
-        status: isAwaiting ? 'Awaiting Approval' : 'Resolved',
+        status: isAwaiting ? 'Awaiting Approval' : 'Investigating',
         assignedAgent: isAwaiting ? 'Remediation Planner' : 'Validation & Reporting',
         assignedAgentId: isAwaiting ? 'planner' : 'validation',
         agentShortId: isAwaiting ? 'planner-01' : 'validator-01',
-        ttr: isAwaiting ? '—' : '3m 54s',
+        ttr: '—',
         openedRelative: 'just now',
         openedUtc: shortUtc,
         openedTimestamp: nowFullUtc(),
@@ -778,11 +685,11 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ],
         approvalGate: isAwaiting
           ? {
-              stepNumber: 2,
-              title: `${scenario.approvalActionLabel}`,
-              risk: 'High',
-              description: `Simulated high-risk remediation on ${service}. Rollback snapshot verified.`,
-            }
+            stepNumber: 2,
+            title: `${scenario.approvalActionLabel}`,
+            risk: 'High',
+            description: `Simulated high-risk remediation on ${service}. Rollback snapshot verified.`,
+          }
           : undefined,
         validation: {
           verified: !isAwaiting,
@@ -848,7 +755,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         },
       });
 
-      void fetch('/api/simulator/run', {
+      void authFetch('/api/simulator/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -860,37 +767,38 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }),
       })
         .then(() => syncFromBackend())
-        .catch(() => {});
+        .catch(() => { });
 
       return newIncident;
     },
-    [appendAudit, incidents, syncFromBackend]
+    [appendAudit, authFetch, incidents, syncFromBackend]
   );
 
   const markAllNotificationsRead = useCallback(() => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    void fetch('/api/notifications/read-all', { method: 'POST' }).catch(() => {});
-  }, []);
+    void authFetch('/api/notifications/read-all', { method: 'POST' })
+      .then((res) => {
+        if (res.ok) {
+          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+        }
+      })
+      .catch(() => { });
+  }, [authFetch]);
 
   const resetDemoData = useCallback(() => {
-    pushToast('Resetting environment…', 'Restoring initial production seed state.', 'primary');
-    void fetch('/api/reset', { method: 'POST' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) {
-          applyBootstrapPayload(data);
-        } else {
-          void syncFromBackend();
-        }
+    void authFetch('/api/reset', { method: 'POST' })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        applyBootstrapPayload(data);
         pushToast('Demo environment reset', 'Restored initial simulated production state.', 'primary');
       })
-      .catch(() => {});
-  }, [applyBootstrapPayload, pushToast, syncFromBackend]);
+      .catch(() => { });
+  }, [applyBootstrapPayload, authFetch, pushToast]);
 
   const refreshEvaluation = useCallback(async (range = '7d', suite = 'all') => {
     try {
       const params = new URLSearchParams({ range, suite });
-      const res = await fetch(`/api/evaluation?${params.toString()}`);
+      const res = await apiFetch(`/api/evaluation?${params.toString()}`);
       if (!res.ok) return;
       const data = (await res.json()) as EvaluationData;
       setEvaluationData(data);
@@ -903,7 +811,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     async (range = '7d', suite = 'all') => {
       try {
         const params = new URLSearchParams({ range, suite });
-        const res = await fetch(`/api/evaluation/run?${params.toString()}`, { method: 'POST' });
+        const res = await authFetch(`/api/evaluation/run?${params.toString()}`, { method: 'POST' });
         if (!res.ok) return;
         const data = (await res.json()) as EvaluationData;
         setEvaluationData(data);
@@ -912,12 +820,12 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         pushToast('Evaluation failed', 'Could not reach evaluation endpoint.', 'critical');
       }
     },
-    [pushToast]
+    [authFetch, pushToast]
   );
 
   const verifyAuditChain = useCallback(async (): Promise<AuditVerificationResult | null> => {
     try {
-      const res = await fetch('/api/audit/verify');
+      const res = await apiFetch('/api/audit/verify');
       if (!res.ok) return null;
       const result = (await res.json()) as AuditVerificationResult;
       setIntegrityVerified(result.verified);
@@ -936,7 +844,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const fetchIncidentSummary = useCallback(async (incidentId: string): Promise<string | null> => {
     try {
-      const res = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}/summary`);
+      const res = await apiFetch(`/api/incidents/${encodeURIComponent(incidentId)}/summary`);
       if (!res.ok) return null;
       const data = (await res.json()) as { summary?: string };
       return data.summary || null;
@@ -956,7 +864,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       simulateValidationFailure: boolean;
     }): Promise<{ incidentId: string; status: string } | null> => {
       try {
-        const res = await fetch('/api/incidents/ingest', {
+        const res = await authFetch('/api/incidents/ingest', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -988,7 +896,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return null;
       }
     },
-    [pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const addKbDocument = useCallback(
@@ -1003,7 +911,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const steps = params.commands?.trim()
           ? [{ order: 1, title: '1. Execute documented verification & command', risk: 'Low', commands: params.commands.trim() }]
           : [];
-        const res = await fetch('/api/kb', {
+        const res = await authFetch('/api/kb', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1025,13 +933,13 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return null;
       }
     },
-    [pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const configureGeminiKey = useCallback(
     async (apiKey: string, model?: string): Promise<boolean> => {
       try {
-        const res = await fetch('/api/system/gemini-key', {
+        const res = await authFetch('/api/system/gemini-key', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ api_key: apiKey, model: model || null }),
@@ -1051,12 +959,12 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return false;
       }
     },
-    [pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const refreshHostMetrics = useCallback(async () => {
     try {
-      const res = await fetch('/api/host/metrics');
+      const res = await apiFetch('/api/host/metrics');
       if (!res.ok) return;
       const data = (await res.json()) as HostTelemetry;
       setHostTelemetry(data);
@@ -1068,7 +976,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const triggerSandboxFault = useCallback(
     async (faultType = 'disk-full', requireApproval = true): Promise<string | null> => {
       try {
-        const res = await fetch('/api/sandbox/fault', {
+        const res = await authFetch('/api/sandbox/fault', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1093,12 +1001,12 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return null;
       }
     },
-    [pushToast, syncFromBackend]
+    [authFetch, pushToast, syncFromBackend]
   );
 
   const resetSandboxTarget = useCallback(async () => {
     try {
-      const res = await fetch('/api/sandbox/reset', { method: 'POST' });
+      const res = await authFetch('/api/sandbox/reset', { method: 'POST' });
       if (!res.ok) return;
       const data = await res.json();
       if (data.sandbox) setSandboxStatus(data.sandbox);
@@ -1106,7 +1014,7 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch {
       // ignore
     }
-  }, [pushToast]);
+  }, [authFetch, pushToast]);
 
   const openIncidentsCount = useMemo(
     () =>
@@ -1142,6 +1050,9 @@ export const AegisProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     isLoading,
     geminiLive,
     integrityVerified,
+    executionMode,
+    setExecutionMode,
+    authFetch,
     notifications,
     toasts,
     dismissToast,

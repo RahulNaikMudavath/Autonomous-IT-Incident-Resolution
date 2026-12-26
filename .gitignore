@@ -12,6 +12,8 @@ htmlcov/
 # Environment & Secrets
 .env
 .env.local
+backend/data/.jwt_secret
+*.jwt_secret
 
 # Database & Local Artifacts
 *.db
@@ -30,3 +32,5 @@ frontend/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+docs/

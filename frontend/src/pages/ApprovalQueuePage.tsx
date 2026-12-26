@@ -217,7 +217,7 @@ export const ApprovalQueuePage: React.FC = () => {
         {/* Right Side Panel: Approval Policy Card */}
         <aside
           aria-labelledby="policy-heading"
-          className="lg:col-span-4 bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-md sticky top-24"
+          className="lg:col-span-4 bg-surface border border-border rounded-md p-gutter-lg flex flex-col gap-gutter-md sticky top-6"
         >
           <header className="flex items-center gap-gutter-sm border-b border-border pb-gutter-md">
             <div className="p-2 rounded bg-primary-container border border-primary/30 text-primary shrink-0">

@@ -1,12 +1,17 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from backend.app.api.auth_routes import router as auth_router
 from backend.app.api.routes import router as api_router
+from backend.app.api.user_routes import router as user_router
+from backend.app.config import settings
 from backend.app.db.seed import seed_database
+
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DIST_DIR = BASE_DIR / "frontend" / "dist"
@@ -14,16 +19,38 @@ DIST_DIR = BASE_DIR / "frontend" / "dist"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _ = settings.effective_jwt_secret
     seed_database(force=False)
     yield
 
 
 app = FastAPI(
     title="Autonomous IT Incident Resolution (AegisOps)",
-    version="1.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins_list,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "Idempotency-Key"],
+)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    # Prevent reset tokens in fragment/query URLs from leaking via browser Referer headers
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
+
+app.include_router(auth_router)
+app.include_router(user_router)
 app.include_router(api_router)
 
 if (DIST_DIR / "assets").exists():

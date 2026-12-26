@@ -1,13 +1,12 @@
+from contextlib import contextmanager
 import hashlib
 import json
-import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
+import sqlite3
 from typing import Iterator
 
 from backend.app.config import settings
-
-SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+from backend.app.db.migrations import run_all_migrations
 
 
 def get_db_path() -> Path:
@@ -16,56 +15,62 @@ def get_db_path() -> Path:
     return db_path
 
 
-def get_connection() -> sqlite3.Connection:
-    conn = sqlite3.connect(str(get_db_path()), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+def get_connection(timeout: float = 5.0) -> sqlite3.Connection:
+    bounded_timeout = max(0.001, float(timeout))
+    conn = sqlite3.connect(str(get_db_path()), timeout=bounded_timeout, check_same_thread=False)
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute(f"PRAGMA busy_timeout = {max(1, int(bounded_timeout * 1000))};")
+        conn.execute("PRAGMA foreign_keys = ON;")
+        return conn
+    except Exception:
+        conn.close()
+        raise
 
 
 @contextmanager
-def db_session() -> Iterator[sqlite3.Connection]:
-    conn = get_connection()
+def db_session(timeout: float = 5.0) -> Iterator[sqlite3.Connection]:
+    conn = get_connection(timeout=timeout)
     try:
         yield conn
         conn.commit()
     except Exception:
+        conn.set_progress_handler(None, 0)
         conn.rollback()
         raise
     finally:
+        conn.set_progress_handler(None, 0)
         conn.close()
 
 
+@contextmanager
+def immediate_tx(timeout: float = 5.0) -> Iterator[sqlite3.Connection]:
+    """Open a serialized SQLite BEGIN IMMEDIATE write transaction and restore isolation_level cleanly."""
+    conn = get_connection(timeout=timeout)
+    prev_isolation = conn.isolation_level
+    try:
+        conn.isolation_level = None
+        conn.execute("BEGIN IMMEDIATE;")
+        yield conn
+        conn.execute("COMMIT;")
+    except Exception:
+        conn.set_progress_handler(None, 0)
+        if conn.in_transaction:
+            conn.execute("ROLLBACK;")
+        raise
+    finally:
+        conn.set_progress_handler(None, 0)
+        conn.isolation_level = prev_isolation
+        conn.close()
+
+
+def run_migrations(conn: sqlite3.Connection) -> None:
+    run_all_migrations(conn)
+
+
 def init_db() -> None:
-    schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     with db_session() as conn:
-        cols = {
-            r["name"]
-            for r in conn.execute("PRAGMA table_info(incidents)").fetchall()
-        }
-        has_notif = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='notifications'"
-        ).fetchone()
-        has_telemetry = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='service_telemetry'"
-        ).fetchone()
-        if (cols and "date_bucket" not in cols) or (cols and not has_notif) or (cols and not has_telemetry):
-            for tbl in (
-                "service_telemetry",
-                "notifications",
-                "timeline_events",
-                "hypotheses",
-                "remediation_steps",
-                "approvals",
-                "audit_events",
-                "kb_documents",
-                "agents",
-                "simulation_runs",
-                "evaluation_runs",
-                "incidents",
-            ):
-                conn.execute(f"DROP TABLE IF EXISTS {tbl}")
-        conn.executescript(schema_sql)
+        run_all_migrations(conn)
 
 
 def compute_event_hash(

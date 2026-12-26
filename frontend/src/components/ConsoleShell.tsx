@@ -10,16 +10,23 @@ import {
   Flame,
   FlaskConical,
   LayoutDashboard,
+  Lock,
+  LogIn,
+  LogOut,
   Menu,
+  Monitor,
   Plug,
   RotateCcw,
   ScrollText,
   Search,
   ShieldAlert,
+  User,
+  Users,
   X,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { useAegis } from '../context/AegisContext';
-import { RoutePath } from '../types/aegis';
+import { ExecutionMode, RoutePath } from '../types/aegis';
 
 interface ConsoleShellProps {
   activeNav: RoutePath;
@@ -27,6 +34,7 @@ interface ConsoleShellProps {
 }
 
 export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children }) => {
+  const { user, logout } = useAuth();
   const {
     navigate,
     incidents,
@@ -36,6 +44,8 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
     geminiLive,
     integrityVerified,
     headHash,
+    executionMode,
+    setExecutionMode,
     configureGeminiKey,
     pushToast,
     notifications,
@@ -57,10 +67,26 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
   const [geminiModelInput, setGeminiModelInput] = useState('gemini-3.5-flash-lite');
   const [savingGemini, setSavingGemini] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
+
+  const initials = user?.full_name
+    ? user.full_name
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase()
+    : 'AE';
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
+  const contentScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    contentScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeNav]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -132,27 +158,30 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
     badge?: number;
     badgeTone?: 'neutral' | 'warning';
   }> = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    {
-      id: 'incidents',
-      label: 'Incidents',
-      icon: Flame,
-      badge: openIncidentsCount,
-      badgeTone: 'neutral',
-    },
-    {
-      id: 'approvals',
-      label: 'Approvals',
-      icon: CheckSquare,
-      badge: pendingApprovalsCount,
-      badgeTone: 'warning',
-    },
-    { id: 'audit-trail', label: 'Audit Trail', icon: ScrollText },
-    { id: 'knowledge-base', label: 'Knowledge Base', icon: BookOpen },
-    { id: 'agents', label: 'Agents', icon: Cpu },
-    { id: 'simulator', label: 'Simulator', icon: FlaskConical },
-    { id: 'evaluation', label: 'Evaluation', icon: BarChart3 },
-  ];
+      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      {
+        id: 'incidents',
+        label: 'Incidents',
+        icon: Flame,
+        badge: openIncidentsCount,
+        badgeTone: 'neutral',
+      },
+      {
+        id: 'approvals',
+        label: 'Approvals',
+        icon: CheckSquare,
+        badge: pendingApprovalsCount,
+        badgeTone: 'warning',
+      },
+      { id: 'audit-trail', label: 'Audit Trail', icon: ScrollText },
+      { id: 'knowledge-base', label: 'Knowledge Base', icon: BookOpen },
+      { id: 'agents', label: 'Agents', icon: Cpu },
+      { id: 'simulator', label: 'Simulator', icon: FlaskConical },
+      { id: 'evaluation', label: 'Evaluation', icon: BarChart3 },
+      ...(user?.role === 'ADMIN'
+        ? [{ id: 'users' as RoutePath, label: 'User Management', icon: Users }]
+        : []),
+    ];
 
   const isNavActive = (itemId: RoutePath) => {
     if (itemId === 'incidents' && activeNav === 'incident-detail') return true;
@@ -165,7 +194,7 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
   };
 
   return (
-    <div className="min-h-screen flex bg-background text-on-background">
+    <div className="h-screen supports-[height:100dvh]:h-dvh overflow-hidden flex bg-background text-on-background">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -178,11 +207,10 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
       {/* Left Sidebar (240px on desktop, collapsible drawer on mobile) */}
       <aside
         id="sidebar"
-        className={`${
-          mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40 flex' : 'hidden lg:flex'
-        } flex-col w-sidebar-width shrink-0 min-h-screen bg-surface border-r border-border`}
+        className={`${mobileMenuOpen ? 'fixed inset-y-0 left-0 z-40 flex' : 'hidden lg:flex'
+          } flex-col w-sidebar-width shrink-0 h-full overflow-hidden bg-surface border-r border-border`}
       >
-        <div className="h-topbar-height px-gutter-lg flex items-center justify-between gap-gutter-sm border-b border-border">
+        <div className="h-topbar-height shrink-0 px-gutter-lg flex items-center justify-between gap-gutter-sm border-b border-border">
           <button
             type="button"
             onClick={() => handleNavClick('landing')}
@@ -215,7 +243,7 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
 
         <nav
           aria-label="Primary Navigation"
-          className="flex-1 px-gutter-md py-gutter-lg flex flex-col gap-gutter-xs"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-gutter-md py-gutter-lg flex flex-col gap-gutter-xs"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -226,11 +254,10 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
                 type="button"
                 onClick={() => handleNavClick(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center justify-between gap-gutter-sm px-3 py-2 rounded text-left transition-colors duration-100 whitespace-nowrap ${
-                  active
-                    ? 'bg-primary-container border border-primary/30 text-primary'
-                    : 'border border-transparent text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated'
-                }`}
+                className={`w-full flex items-center justify-between gap-gutter-sm px-3 py-2 rounded text-left transition-colors duration-100 whitespace-nowrap ${active
+                  ? 'bg-primary-container border border-primary/30 text-primary'
+                  : 'border border-transparent text-on-surface-muted hover:text-on-surface hover:bg-surface-elevated'
+                  }`}
               >
                 <span className="flex items-center gap-gutter-sm">
                   <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -240,11 +267,10 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
                 {typeof item.badge === 'number' && (
                   <span
                     role="status"
-                    className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full border font-mono text-label-md tabular-nums ${
-                      item.badgeTone === 'warning'
-                        ? 'bg-warning-container border-warning/30 text-on-warning-container'
-                        : 'bg-surface border-border text-on-surface'
-                    }`}
+                    className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full border font-mono text-label-md tabular-nums ${item.badgeTone === 'warning'
+                      ? 'bg-warning-container border-warning/30 text-on-warning-container'
+                      : 'bg-surface border-border text-on-surface'
+                      }`}
                   >
                     {item.badge}
                   </span>
@@ -254,7 +280,7 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
           })}
         </nav>
 
-        <div className="p-gutter-md border-t border-border">
+        <div className="p-gutter-md border-t border-border shrink-0">
           <button
             type="button"
             onClick={() => handleNavClick('agents')}
@@ -278,9 +304,9 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
       </aside>
 
       {/* Main Shell */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full">
         {/* Top Bar (64px) */}
-        <header className="h-topbar-height px-gutter-lg bg-surface border-b border-border flex items-center justify-between gap-gutter-md sticky top-0 z-30">
+        <header className="relative h-topbar-height shrink-0 px-gutter-lg bg-surface border-b border-border flex items-center justify-between gap-gutter-md z-30">
           <div className="flex items-center gap-gutter-md flex-1 min-w-0">
             <button
               type="button"
@@ -318,8 +344,8 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
               {searchFocused && searchQuery.trim().length > 0 && (
                 <div className="absolute left-0 right-0 top-full mt-2 rounded-md bg-surface border border-border shadow-xl z-50 p-2 flex flex-col gap-2 max-h-96 overflow-y-auto">
                   {searchResults.incidents.length === 0 &&
-                  searchResults.docs.length === 0 &&
-                  searchResults.logs.length === 0 ? (
+                    searchResults.docs.length === 0 &&
+                    searchResults.logs.length === 0 ? (
                     <div className="px-3 py-4 text-center font-body text-body-sm text-on-surface-muted">
                       No matching incidents, runbooks, or logs for "{searchQuery}"
                     </div>
@@ -431,10 +457,17 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
             <button
               type="button"
               onClick={() => navigate('simulator')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container border border-warning/30 text-on-warning-container hover:border-warning/60 transition-colors whitespace-nowrap shrink-0"
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-colors whitespace-nowrap shrink-0 ${
+                executionMode === 'LIVE'
+                  ? 'bg-critical-container border-critical/30 text-on-critical-container hover:border-critical/60'
+                  : 'bg-warning-container border-warning/30 text-on-warning-container hover:border-warning/60'
+              }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-warning" aria-hidden="true" />
-              <span className="font-label text-label-md">Simulated Environment</span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${executionMode === 'LIVE' ? 'bg-critical' : 'bg-warning'}`}
+                aria-hidden="true"
+              />
+              <span className="font-label text-label-md">{executionMode} Mode</span>
             </button>
 
             {/* Notifications Dropdown */}
@@ -493,23 +526,83 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
               <button
                 type="button"
                 onClick={() => setProfileOpen((v) => !v)}
-                aria-label="Operator profile: Alex Kim"
-                className="inline-flex items-center gap-gutter-sm pl-1 pr-2 py-1 rounded-full border border-border bg-background hover:bg-surface-elevated transition-colors duration-100 whitespace-nowrap shrink-0"
+                aria-label={user ? `User menu: ${user.full_name}` : 'Sign in or open user menu'}
+                className="inline-flex items-center gap-gutter-sm pl-1 pr-2.5 py-1 rounded-full border border-border bg-background hover:bg-surface-elevated transition-colors duration-100 whitespace-nowrap shrink-0"
               >
                 <span className="w-7 h-7 rounded-full bg-primary-container border border-primary/30 text-primary flex items-center justify-center font-label text-label-md font-semibold">
-                  AK
+                  {initials}
                 </span>
-                <span className="hidden md:inline font-label text-label-md text-on-surface">
-                  Alex Kim
+                <span className="hidden md:flex items-center gap-1.5 font-label text-label-md text-on-surface">
+                  <span>{user ? user.full_name : 'Sign In'}</span>
+                  {user && (
+                    <span className="px-1.5 py-0.5 rounded bg-surface-elevated border border-border font-mono text-label-sm text-primary">
+                      {user.role}
+                    </span>
+                  )}
                 </span>
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-56 rounded-md bg-surface border border-border shadow-xl z-50 p-1.5 flex flex-col gap-1">
+                <div className="absolute right-0 mt-2 w-64 rounded-md bg-surface border border-border shadow-xl z-50 p-1.5 flex flex-col gap-1">
                   <div className="px-3 py-2 border-b border-border">
-                    <div className="font-label text-label-lg text-on-surface">Alex Kim</div>
-                    <div className="font-mono text-mono-sm text-on-surface-muted">Principal SRE · On-call</div>
+                    <div className="font-label text-label-lg text-on-surface">
+                      {user ? user.full_name : 'Unauthenticated'}
+                    </div>
+                    <div className="font-mono text-mono-sm text-on-surface-muted truncate">
+                      {user ? `${user.email} · ${user.role}` : 'Authentication required'}
+                    </div>
                   </div>
+                  {user ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          navigate('profile');
+                        }}
+                        className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-on-surface flex items-center gap-2"
+                      >
+                        <User className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                        Profile &amp; Security
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          navigate('sessions');
+                        }}
+                        className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-on-surface flex items-center gap-2"
+                      >
+                        <Monitor className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                        Active Sessions
+                      </button>
+                      {user.role === 'ADMIN' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileOpen(false);
+                            navigate('users');
+                          }}
+                          className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-on-surface flex items-center gap-2"
+                        >
+                          <Users className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                          User Management
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        navigate('login');
+                      }}
+                      className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-primary flex items-center gap-2"
+                    >
+                      <LogIn className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                      Sign In
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -531,27 +624,48 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
                   >
                     Product Overview
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileOpen(false);
-                      resetDemoData();
-                    }}
-                    className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-warning flex items-center gap-2"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                    Reset Demo Data
-                  </button>
+                  {user?.role === 'ADMIN' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        resetDemoData();
+                      }}
+                      className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-warning flex items-center gap-2"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                      Reset Demo Data (Admin)
+                    </button>
+                  )}
+                  {user && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false);
+                        void logout().then(() => navigate('login'));
+                      }}
+                      className="w-full text-left px-3 py-2 rounded hover:bg-surface-elevated font-body text-body-sm text-critical flex items-center gap-2 border-t border-border mt-1 pt-2"
+                    >
+                      <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                      Sign Out
+                    </button>
+                  )}
                 </div>
               )}
             </div>
           </div>
         </header>
 
-        {/* Page Content */}
-        <main className="flex-1 p-gutter-lg max-w-[1440px] w-full mx-auto flex flex-col gap-gutter-lg">
-          {children}
-        </main>
+        {/* Independently Scrollable Page Content */}
+        <div
+          id="main-content-scroll"
+          ref={contentScrollRef}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
+        >
+          <main className="p-gutter-lg max-w-[1440px] w-full mx-auto flex flex-col gap-gutter-lg">
+            {children}
+          </main>
+        </div>
       </div>
 
       {/* System Connectors & Gemini Modal */}
@@ -599,8 +713,40 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
                 </div>
               </div>
 
+              <div className="p-3 rounded bg-background border border-border flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-label text-label-md text-on-surface">Execution Mode</span>
+                  <p className="font-mono text-mono-sm text-on-surface-muted">
+                    Current: {executionMode} (LIVE infra mutations disabled)
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {(['DEMO', 'SANDBOX'] as ExecutionMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      disabled={switchingMode || executionMode === m}
+                      onClick={async () => {
+                        setSwitchingMode(true);
+                        await setExecutionMode(m);
+                        setSwitchingMode(false);
+                      }}
+                      className={`px-2.5 py-1 rounded border font-label text-label-sm transition-colors ${
+                        executionMode === m
+                          ? 'bg-primary text-on-primary border-primary'
+                          : 'bg-surface border-border text-on-surface-muted hover:text-on-surface'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="p-3 rounded bg-background border border-border flex flex-col gap-1.5">
-                <span className="font-label text-label-md text-on-surface">Alertmanager Webhook Endpoint</span>
+                <span className="font-label text-label-md text-on-surface">
+                  Alertmanager Webhook Endpoint (HMAC / Secret required)
+                </span>
                 <div className="flex items-center justify-between gap-2">
                   <code className="font-mono text-mono-sm text-primary truncate">
                     POST {window.location.origin}/api/webhooks/alertmanager
@@ -679,23 +825,21 @@ export const ConsoleShell: React.FC<ConsoleShellProps> = ({ activeNav, children 
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className={`pointer-events-auto rounded-md bg-surface border p-3.5 shadow-xl flex items-start justify-between gap-3 ${
-                toast.tone === 'critical'
-                  ? 'border-critical/50'
-                  : toast.tone === 'warning'
+              className={`pointer-events-auto rounded-md bg-surface border p-3.5 shadow-xl flex items-start justify-between gap-3 ${toast.tone === 'critical'
+                ? 'border-critical/50'
+                : toast.tone === 'warning'
                   ? 'border-warning/50'
                   : 'border-primary/50'
-              }`}
+                }`}
             >
               <div className="flex flex-col gap-0.5 min-w-0">
                 <span
-                  className={`font-label text-label-lg ${
-                    toast.tone === 'critical'
-                      ? 'text-critical'
-                      : toast.tone === 'warning'
+                  className={`font-label text-label-lg ${toast.tone === 'critical'
+                    ? 'text-critical'
+                    : toast.tone === 'warning'
                       ? 'text-warning'
                       : 'text-primary'
-                  }`}
+                    }`}
                 >
                   {toast.title}
                 </span>
