@@ -121,8 +121,13 @@ def test_agent_listing_and_detail_endpoints(client: TestClient):
     assert detail.status_code == 200
     d = detail.json()
     assert d["agent_id"] == "triage_correlation"
-    assert d["version"] == "0.1.0"
-    assert d["capabilities"] == ["input_validation", "execution_tracking"]
+    assert d["version"] == "0.2.0"
+    assert d["capabilities"] == [
+        "input_validation",
+        "execution_tracking",
+        "incident_ingestion",
+        "incident_normalization",
+    ]
     assert d["enabled"] is True
     assert d["foundation_stage"] is True
     assert d["health"]["ready"] is True
@@ -158,7 +163,7 @@ def test_authorized_execution_persists_and_preserves_incident(client: TestClient
     assert data["idempotent_replay"] is False
     out = data["output"]
     assert out["agent_id"] == "triage_correlation"
-    assert out["agent_version"] == "0.1.0"
+    assert out["agent_version"] == "0.2.0"
     assert out["confidence"] is None
     assert out["error"] is None
     assert out["result"]["input_validated"] is True

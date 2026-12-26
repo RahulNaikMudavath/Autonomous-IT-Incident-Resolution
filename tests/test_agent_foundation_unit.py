@@ -233,8 +233,13 @@ def test_registry_register_duplicate_unknown_and_disabled():
 
     meta = reg.get_metadata("triage_correlation")
     assert meta.name == "Triage & Correlation Agent"
-    assert meta.version == "0.1.0"
-    assert meta.capabilities == ["input_validation", "execution_tracking"]
+    assert meta.version == "0.2.0"
+    assert meta.capabilities == [
+        "input_validation",
+        "execution_tracking",
+        "incident_ingestion",
+        "incident_normalization",
+    ]
     assert meta.foundation_stage is True
 
     with pytest.raises(DuplicateAgentRegistrationError):
@@ -296,7 +301,15 @@ def test_configuration_validation():
 
 
 def test_triage_skeleton_execution_and_validation():
-    agent = TriageCorrelationAgent()
+    from agents.triage.ingestion import IncidentIngestionService
+
+    class _NoDbRepo:
+        def get_incident_by_id(self, incident_id: str):
+            return None
+
+    agent = TriageCorrelationAgent(
+        ingestion_service=IncidentIngestionService(repository=_NoDbRepo())  # type: ignore[arg-type]
+    )
     ctx = _make_context()
     inp = AgentInput(
         incident_id="INC-2041",
@@ -309,18 +322,19 @@ def test_triage_skeleton_execution_and_validation():
     validated = agent.validate_output(out, ctx)
     assert validated.status == ExecutionStatus.SUCCEEDED
     assert validated.agent_id == "triage_correlation"
-    assert validated.agent_version == "0.1.0"
+    assert validated.agent_version == "0.2.0"
     assert validated.confidence is None
     assert validated.error is None
-    assert validated.result == {
-        "input_validated": True,
-        "triage_status": "not_implemented",
-        "classification": None,
-        "severity": None,
-        "priority": None,
-        "correlated_incident_ids": [],
-    }
-    assert validated.warnings == ["Advanced triage capabilities are not implemented."]
+    assert validated.result["input_validated"] is True
+    assert validated.result["normalization_status"] == "partial"
+    assert validated.result["normalized_incident"]["incident_id"] == "INC-2041"
+    assert validated.result["normalized_incident"]["source"] == "manual"
+    assert validated.result["triage_status"] == "not_implemented"
+    assert validated.result["classification"] is None
+    assert validated.result["severity"] is None
+    assert validated.result["priority"] is None
+    assert validated.result["correlated_incident_ids"] == []
+    assert "Advanced triage capabilities are not implemented." in validated.warnings
 
     # Reject invalid triage payload (missing description / extra field)
     with pytest.raises(AgentInputValidationError):
