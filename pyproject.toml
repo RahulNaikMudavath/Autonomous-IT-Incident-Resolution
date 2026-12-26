@@ -14,7 +14,7 @@ pythonpath = ["."]
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["backend"]
+source = ["backend", "agents"]
 branch = true
 omit = [
     "tests/*",

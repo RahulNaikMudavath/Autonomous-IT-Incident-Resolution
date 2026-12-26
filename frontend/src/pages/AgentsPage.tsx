@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardList,
@@ -12,10 +12,45 @@ import { ConsoleShell } from '../components/ConsoleShell';
 import { useAegis } from '../context/AegisContext';
 import { AgentRoleId } from '../types/aegis';
 
+interface RegisteredFoundationAgent {
+  agent_id: string;
+  name: string;
+  agent_type: string;
+  description: string;
+  version: string;
+  enabled: boolean;
+  capabilities: string[];
+  input_schema_version: string;
+  output_schema_version: string;
+  foundation_stage: boolean;
+  health?: {
+    status: 'healthy' | 'degraded' | 'disabled';
+    ready: boolean;
+  };
+}
+
 export const AgentsPage: React.FC = () => {
-  const { agents, navigate } = useAegis();
+  const { agents, navigate, authFetch } = useAegis();
   const [selectedAgentId, setSelectedAgentId] = useState<AgentRoleId>('investigation');
   const [drawerOpen, setDrawerOpen] = useState(true);
+  const [registeredAgents, setRegisteredAgents] = useState<RegisteredFoundationAgent[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    authFetch('/api/agents')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && Array.isArray(data.registered_agents)) {
+          setRegisteredAgents(data.registered_agents);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: existing Agent Fleet view remains fully functional.
+      });
+    return () => {
+      active = false;
+    };
+  }, [authFetch]);
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) || agents[2];
 
@@ -377,6 +412,97 @@ export const AgentsPage: React.FC = () => {
           </aside>
         )}
       </div>
+
+      {/* Shared Agent Foundation Registry (Step 1.1 verified metadata only) */}
+      {registeredAgents.length > 0 && (
+        <section
+          aria-label="Registered Agent Foundation"
+          className="bg-surface border border-border rounded-md p-gutter-md flex flex-col gap-gutter-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div>
+              <h2 className="font-headline text-title-md text-on-surface">
+                Agent Foundation Registry
+              </h2>
+              <p className="font-body text-body-sm text-on-surface-muted mt-0.5">
+                Live metadata from the shared multi-agent execution foundation. Only verified capabilities are listed.
+              </p>
+            </div>
+            <span className="px-2 py-0.5 rounded-full border border-warning/30 bg-warning-container font-label text-label-sm text-on-warning-container">
+              Foundation Stage
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-sm">
+            {registeredAgents.map((reg) => {
+              const isEnabled = Boolean(reg.enabled);
+              return (
+                <div
+                  key={reg.agent_id}
+                  className="bg-background border border-border rounded-md p-gutter-sm flex flex-col gap-2"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-label text-label-lg text-on-surface">
+                          {reg.name}
+                        </span>
+                        <span className="font-mono text-mono-sm text-on-surface-muted">
+                          v{reg.version}
+                        </span>
+                      </div>
+                      <span className="font-mono text-mono-sm text-on-surface-muted">
+                        {reg.agent_id}
+                      </span>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border font-label text-label-sm ${
+                        isEnabled
+                          ? 'bg-primary-container border-primary/30 text-on-primary-container'
+                          : 'bg-surface-elevated border-border text-on-surface-muted'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          isEnabled ? 'bg-primary' : 'bg-on-surface-muted'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {isEnabled ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </div>
+
+                  <p className="font-body text-body-sm text-on-surface-muted">
+                    {reg.description}
+                  </p>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {reg.foundation_stage && (
+                      <span className="px-2 py-0.5 rounded-full border border-warning/30 bg-warning-container font-label text-label-sm text-on-warning-container">
+                        Step 1.1 Skeleton
+                      </span>
+                    )}
+                    <span className="font-label text-label-sm text-on-surface-muted">
+                      Schemas: in v{reg.input_schema_version} / out v{reg.output_schema_version}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {reg.capabilities.map((cap) => (
+                      <span
+                        key={cap}
+                        className="px-1.5 py-0.5 rounded-sm bg-surface border border-border font-mono text-mono-sm text-on-surface-muted"
+                      >
+                        {cap}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </ConsoleShell>
   );
 };

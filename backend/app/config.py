@@ -120,6 +120,28 @@ class Settings(BaseSettings):
     alertmanager_webhook_secret: str = ""
     webhook_secret: str = ""
 
+    # Shared Multi-Agent Foundation Configuration (Step 1.1)
+    agents_enabled: bool = True
+    triage_agent_enabled: bool = True
+    agent_execution_timeout_seconds: float = 30.0
+    agent_max_payload_bytes: int = 65536
+
+    @field_validator("agent_execution_timeout_seconds")
+    @classmethod
+    def _validate_agent_timeout(cls, value: float) -> float:
+        num = float(value)
+        if num <= 0 or num > 600:
+            raise ValueError("agent_execution_timeout_seconds must be > 0 and <= 600")
+        return num
+
+    @field_validator("agent_max_payload_bytes")
+    @classmethod
+    def _validate_agent_max_payload_bytes(cls, value: int) -> int:
+        num = int(value)
+        if num < 256 or num > 1048576:
+            raise ValueError("agent_max_payload_bytes must be between 256 and 1048576")
+        return num
+
     @field_validator("execution_mode", mode="before")
     @classmethod
     def _normalize_execution_mode(cls, value: str) -> str:

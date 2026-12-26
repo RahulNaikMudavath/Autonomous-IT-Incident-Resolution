@@ -4,6 +4,7 @@ import hmac
 from typing import Any, Callable
 
 from fastapi import Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from backend.app.config import settings
 from backend.app.db.database import db_session
@@ -45,7 +46,13 @@ def validate_session(session_id: str) -> dict[str, Any] | None:
     return session_service.get_active_session(session_id)
 
 
-def get_current_user(request: Request) -> AuthenticatedUser:
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_current_user(
+    request: Request,
+    _credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> AuthenticatedUser:
     """Validate Bearer JWT, confirm server-side session is active, and load trusted user role/state from DB."""
     token = _extract_bearer_token(request)
     if not token:

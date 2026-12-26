@@ -1,0 +1,152 @@
+"""Agent 01 — Triage & Correlation Agent (Step 1.2: ingestion & normalization)."""
+
+from datetime import datetime, timezone
+import time
+
+from pydantic import ValidationError
+
+from agents.core.base import BaseAgent
+from agents.core.context import AgentExecutionContext
+from agents.core.contracts import AgentInput, AgentMetadata, AgentOutput
+from agents.core.enums import AgentType, ExecutionStatus
+from agents.core.exceptions import AgentInputValidationError
+from agents.triage.ingestion import IncidentIngestionService
+from agents.triage.normalizer import normalize_source, validate_nesting_depth
+from agents.triage.schemas import TriageInputPayload, TriageResultPayload
+
+
+class TriageCorrelationAgent(BaseAgent):
+    """Step 1.2 implementation for Agent 01.
+
+    Validates, ingests, and normalizes incident inputs from supported sources
+    while keeping classification, severity prediction, priority calculation,
+    deduplication, correlation, RCA, LLM calls, and remediation unimplemented.
+    """
+
+    AGENT_ID = "triage_correlation"
+    AGENT_NAME = "Triage & Correlation Agent"
+    AGENT_VERSION = "0.2.0"
+    DESCRIPTION = (
+        "Validates, ingests, and normalizes incident inputs from supported "
+        "sources to provide the foundation for incident triage and correlation."
+    )
+    CAPABILITIES = (
+        "input_validation",
+        "execution_tracking",
+        "incident_ingestion",
+        "incident_normalization",
+    )
+
+    def __init__(
+        self,
+        *,
+        ingestion_service: IncidentIngestionService | None = None,
+    ) -> None:
+        self.ingestion_service = (
+            ingestion_service if ingestion_service is not None else IncidentIngestionService()
+        )
+
+    def get_metadata(self) -> AgentMetadata:
+        return AgentMetadata(
+            agent_id=self.AGENT_ID,
+            name=self.AGENT_NAME,
+            agent_type=AgentType.TRIAGE,
+            description=self.DESCRIPTION,
+            version=self.AGENT_VERSION,
+            enabled=True,
+            capabilities=list(self.CAPABILITIES),
+            input_schema_version="1.0",
+            output_schema_version="1.0",
+            foundation_stage=True,
+        )
+
+    def validate_input(self, agent_input: AgentInput) -> AgentInput:
+        base_validated = super().validate_input(agent_input)
+        validate_nesting_depth(base_validated.payload)
+        if base_validated.metadata:
+            validate_nesting_depth(base_validated.metadata)
+
+        canonical_source = normalize_source(base_validated.source)
+        if canonical_source == "manual":
+            try:
+                payload = TriageInputPayload.model_validate(base_validated.payload)
+            except ValidationError as exc:
+                first_error = exc.errors()[0] if exc.errors() else {}
+                loc = ".".join(str(p) for p in first_error.get("loc", ()))
+                msg = first_error.get("msg", "Invalid triage input payload.")
+                detail = f"{loc}: {msg}" if loc else msg
+                raise AgentInputValidationError(f"Invalid triage input payload: {detail}") from exc
+            return base_validated.model_copy(
+                update={"payload": payload.model_dump(exclude_none=True)}
+            )
+
+        # For non-manual sources (database, alertmanager, webhook, simulation),
+        # validate adapter compatibility without mutating source payload structure.
+        _, adapter = self.ingestion_service.select_adapter(canonical_source)
+        if canonical_source != "database":
+            adapter.normalize(
+                incident_id=base_validated.incident_id,
+                payload=base_validated.payload,
+                metadata=base_validated.metadata,
+            )
+        return base_validated
+
+    def execute(
+        self,
+        agent_input: AgentInput,
+        context: AgentExecutionContext,
+    ) -> AgentOutput:
+        # 1. Validate shared agent input and source payload.
+        validated_input = self.validate_input(agent_input)
+        mono_start = time.monotonic()
+        started_at = context.started_at
+
+        # 2-6. Retrieve authoritative DB incident, select adapter, normalize & validate.
+        normalized = self.ingestion_service.ingest_and_normalize(
+            incident_id=context.incident_id,
+            source=validated_input.source,
+            payload=validated_input.payload,
+            metadata=validated_input.metadata,
+        )
+
+        normalization_status = (
+            "partial" if normalized.normalization_warnings else "succeeded"
+        )
+        result_payload = TriageResultPayload(
+            input_validated=True,
+            normalization_status=normalization_status,
+            normalized_incident=normalized,
+            normalization_warnings=list(normalized.normalization_warnings),
+            triage_status="not_implemented",
+            classification=None,
+            severity=None,
+            priority=None,
+            correlated_incident_ids=[],
+        )
+
+        warnings = [
+            "Advanced triage capabilities are not implemented.",
+            *normalized.normalization_warnings,
+        ]
+
+        completed_at = datetime.now(timezone.utc)
+        if completed_at < started_at:
+            completed_at = started_at
+        duration_ms = max(0, int(round((time.monotonic() - mono_start) * 1000)))
+
+        # 7-8. Return structured output (persisted by AgentExecutionService via repository).
+        return AgentOutput(
+            schema_version="1.0",
+            execution_id=context.execution_id,
+            agent_id=self.AGENT_ID,
+            agent_version=self.AGENT_VERSION,
+            incident_id=context.incident_id,
+            status=ExecutionStatus.SUCCEEDED,
+            result=result_payload.model_dump(mode="json"),
+            confidence=None,
+            warnings=warnings,
+            error=None,
+            started_at=started_at,
+            completed_at=completed_at,
+            duration_ms=duration_ms,
+        )

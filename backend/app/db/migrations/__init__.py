@@ -296,6 +296,60 @@ def _migrate_idempotency_constraints(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_agent_executions_table(conn: sqlite3.Connection) -> None:
+    """Create agent_executions table and indexes non-destructively for the shared agent foundation."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS agent_executions (
+            id TEXT PRIMARY KEY,
+            agent_id TEXT NOT NULL,
+            agent_version TEXT NOT NULL,
+            incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE RESTRICT,
+            request_id TEXT NOT NULL,
+            correlation_id TEXT NOT NULL,
+            idempotency_key TEXT,
+            status TEXT NOT NULL CHECK (status IN ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMED_OUT', 'CANCELLED')),
+            requested_by TEXT NOT NULL,
+            requested_by_id TEXT,
+            requested_by_role TEXT,
+            input_data TEXT NOT NULL DEFAULT '{}',
+            output_data TEXT,
+            error_code TEXT,
+            error_message TEXT,
+            started_at TEXT,
+            completed_at TEXT,
+            duration_ms INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_executions_agent_id ON agent_executions(agent_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_executions_incident_id ON agent_executions(incident_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_executions_status ON agent_executions(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_executions_correlation_id ON agent_executions(correlation_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_agent_executions_created_at ON agent_executions(created_at)")
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_executions_idempotency_scope
+        ON agent_executions(agent_id, incident_id, idempotency_key)
+        WHERE idempotency_key IS NOT NULL AND TRIM(idempotency_key) != ''
+        """
+    )
+
+
+def rollback_agent_executions_migration(conn: sqlite3.Connection) -> None:
+    """Rollback helper for migration v6 (use only in non-production environments)."""
+    conn.execute("DROP INDEX IF EXISTS idx_agent_executions_idempotency_scope")
+    conn.execute("DROP INDEX IF EXISTS idx_agent_executions_created_at")
+    conn.execute("DROP INDEX IF EXISTS idx_agent_executions_correlation_id")
+    conn.execute("DROP INDEX IF EXISTS idx_agent_executions_status")
+    conn.execute("DROP INDEX IF EXISTS idx_agent_executions_incident_id")
+    conn.execute("DROP INDEX IF EXISTS idx_agent_executions_agent_id")
+    conn.execute("DROP TABLE IF EXISTS agent_executions")
+    conn.execute("DELETE FROM schema_migrations WHERE version = 6")
+
+
 def _split_sql_statements(sql_text: str) -> list[str]:
     """Split a SQL script into individual statements without triggering executescript()'s implicit commit."""
     statements: list[str] = []
@@ -346,6 +400,7 @@ def run_all_migrations(conn: sqlite3.Connection) -> None:
             (3, "remediation_steps_failure_states", _migrate_remediation_steps_non_destructive),
             (4, "enterprise_auth_users_sessions_reset_tokens", _migrate_users_to_phase2),
             (5, "ingestion_idempotency_and_unique_fingerprint", _migrate_idempotency_constraints),
+            (6, "agent_executions_foundation", _migrate_agent_executions_table),
         ]
         for version, migration_name, fn in migrations:
             if version not in applied:

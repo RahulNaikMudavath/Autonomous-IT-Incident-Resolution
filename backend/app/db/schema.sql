@@ -273,3 +273,35 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS agent_executions (
+    id TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    agent_version TEXT NOT NULL,
+    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE RESTRICT,
+    request_id TEXT NOT NULL,
+    correlation_id TEXT NOT NULL,
+    idempotency_key TEXT,
+    status TEXT NOT NULL CHECK (status IN ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'TIMED_OUT', 'CANCELLED')),
+    requested_by TEXT NOT NULL,
+    requested_by_id TEXT,
+    requested_by_role TEXT,
+    input_data TEXT NOT NULL DEFAULT '{}',
+    output_data TEXT,
+    error_code TEXT,
+    error_message TEXT,
+    started_at TEXT,
+    completed_at TEXT,
+    duration_ms INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_executions_agent_id ON agent_executions(agent_id);
+CREATE INDEX IF NOT EXISTS idx_agent_executions_incident_id ON agent_executions(incident_id);
+CREATE INDEX IF NOT EXISTS idx_agent_executions_status ON agent_executions(status);
+CREATE INDEX IF NOT EXISTS idx_agent_executions_correlation_id ON agent_executions(correlation_id);
+CREATE INDEX IF NOT EXISTS idx_agent_executions_created_at ON agent_executions(created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_executions_idempotency_scope
+    ON agent_executions(agent_id, incident_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL AND TRIM(idempotency_key) != '';
+
