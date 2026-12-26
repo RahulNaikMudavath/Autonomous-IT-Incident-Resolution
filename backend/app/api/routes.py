@@ -963,6 +963,9 @@ def decide_approval(
 
 @router.get("/agents")
 def list_agents(_user: AuthenticatedUser = Depends(require_active_user)) -> dict[str, Any]:
+    from agents.core.config import load_agent_config
+    from agents.core.registry import agent_registry, initialize_agent_registry
+
     with db_session() as conn:
         rows = conn.execute("SELECT * FROM agents").fetchall()
     items = []
@@ -971,7 +974,17 @@ def list_agents(_user: AuthenticatedUser = Depends(require_active_user)) -> dict
         d["tools"] = json.loads(d.pop("tools_json") or "[]")
         d["recent_logs"] = json.loads(d.pop("recent_logs_json") or "[]")
         items.append(d)
-    return {"items": items}
+
+    initialize_agent_registry(agent_registry)
+    cfg = load_agent_config()
+    registered = [
+        {
+            **meta.model_dump(mode="json"),
+            "health": agent_registry.get(meta.agent_id).health_check(cfg).model_dump(mode="json"),
+        }
+        for meta in agent_registry.list_metadata(config=cfg)
+    ]
+    return {"items": items, "registered_agents": registered}
 
 
 @router.get("/audit")
