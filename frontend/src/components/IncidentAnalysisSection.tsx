@@ -63,6 +63,232 @@ function formatTimestamp(iso?: string | null): string | null {
   return iso.replace('T', ' ').replace('Z', ' UTC').slice(0, 23);
 }
 
+function aiStatusDisplay(ai: Record<string, any>): { label: string; cls: string } {
+  const status = String(ai.ai_status || '').toLowerCase();
+  if (status === 'completed') {
+    return {
+      label: 'AI analysis completed',
+      cls: 'bg-primary-container border-primary/30 text-primary',
+    };
+  }
+  if (status === 'disabled') {
+    return {
+      label: 'AI disabled',
+      cls: 'bg-surface-elevated border-border text-on-surface-muted',
+    };
+  }
+  return {
+    label: 'AI unavailable — rule-based analysis completed',
+    cls: 'bg-warning-container border-warning/40 text-warning',
+  };
+}
+
+const Agent01AISection: React.FC<{ ai: Record<string, any> }> = ({ ai }) => {
+  const statusInfo = aiStatusDisplay(ai);
+  const aiCls =
+    ai.classification && typeof ai.classification === 'object'
+      ? (ai.classification as Record<string, any>)
+      : null;
+  const aiSev =
+    ai.severity_assessment && typeof ai.severity_assessment === 'object'
+      ? (ai.severity_assessment as Record<string, any>)
+      : null;
+  const aiCorrs = Array.isArray(ai.correlated_incidents)
+    ? (ai.correlated_incidents as Array<Record<string, any>>)
+    : [];
+  const actions = Array.isArray(ai.recommended_actions)
+    ? (ai.recommended_actions as string[])
+    : [];
+  const missing = Array.isArray(ai.missing_information)
+    ? (ai.missing_information as string[])
+    : [];
+  const hypotheses = Array.isArray(ai.unverified_hypotheses)
+    ? (ai.unverified_hypotheses as string[])
+    : [];
+  const requiresReview = Boolean(ai.requires_human_review);
+  const reviewReasons = Array.isArray(ai.review_reasons) ? (ai.review_reasons as string[]) : [];
+  const hybrid =
+    ai.hybrid_decision && typeof ai.hybrid_decision === 'object'
+      ? (ai.hybrid_decision as Record<string, any>)
+      : null;
+  const protectedRules = Array.isArray(hybrid?.protected_rules_applied)
+    ? (hybrid.protected_rules_applied as string[])
+    : [];
+
+  return (
+    <div className="mt-1 pt-3 border-t border-border flex flex-col gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 font-label text-label-sm text-on-surface uppercase tracking-wider">
+          <Sparkles className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+          AI-Assisted Triage
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className={`px-2 py-0.5 rounded-full border font-label text-label-sm ${statusInfo.cls}`}>
+            {statusInfo.label}
+          </span>
+          {requiresReview && String(ai.ai_status || '').toLowerCase() !== 'disabled' && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-warning/40 bg-warning-container font-label text-label-sm text-warning">
+              <ShieldAlert className="w-3 h-3" aria-hidden="true" />
+              Human review recommended
+            </span>
+          )}
+        </div>
+      </div>
+
+      {ai.fallback_reason && (
+        <p className="font-body text-body-sm text-on-surface-muted break-words">
+          {String(ai.fallback_reason)}
+        </p>
+      )}
+
+      {ai.summary && (
+        <div className="p-2.5 rounded bg-surface border border-border">
+          <span className="font-label text-label-sm text-on-surface-muted">
+            AI Incident Summary (advisory)
+          </span>
+          <p className="font-body text-body-sm text-on-surface mt-0.5 break-words">
+            {String(ai.summary)}
+          </p>
+        </div>
+      )}
+
+      {(aiCls || aiSev) && (
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {aiCls && (
+            <div className="p-2.5 rounded bg-surface border border-border">
+              <dt className="font-label text-label-sm text-on-surface-muted">
+                AI Classification (advisory)
+              </dt>
+              <dd className="font-body text-body-sm text-on-surface mt-0.5">
+                {String(aiCls.category)}
+                {aiCls.subcategory ? ` — ${String(aiCls.subcategory)}` : ''}
+              </dd>
+              {typeof aiCls.confidence === 'number' && (
+                <p
+                  className="font-mono text-mono-sm text-on-surface-muted mt-0.5"
+                  title="Uncalibrated model estimate, not scientifically validated accuracy."
+                >
+                  Model estimate: {Math.round(aiCls.confidence * 100)}%
+                </p>
+              )}
+              {aiCls.reason && (
+                <p className="font-body text-body-sm text-on-surface-muted mt-0.5 break-words">
+                  {String(aiCls.reason)}
+                </p>
+              )}
+            </div>
+          )}
+
+          {aiSev && (
+            <div className="p-2.5 rounded bg-surface border border-border">
+              <dt className="font-label text-label-sm text-on-surface-muted">
+                AI Severity Suggestion (advisory)
+              </dt>
+              <dd className="font-mono text-mono-sm text-on-surface mt-0.5">
+                {String(aiSev.suggested_severity)}
+              </dd>
+              {typeof aiSev.confidence === 'number' && (
+                <p
+                  className="font-mono text-mono-sm text-on-surface-muted mt-0.5"
+                  title="Uncalibrated model estimate, not scientifically validated accuracy."
+                >
+                  Model estimate: {Math.round(aiSev.confidence * 100)}%
+                </p>
+              )}
+              {aiSev.reason && (
+                <p className="font-body text-body-sm text-on-surface-muted mt-0.5 break-words">
+                  {String(aiSev.reason)}
+                </p>
+              )}
+            </div>
+          )}
+        </dl>
+      )}
+
+      {aiCorrs.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="font-label text-label-sm text-on-surface-muted">
+            AI-Related Incidents ({aiCorrs.length})
+          </span>
+          {aiCorrs.map((corr, idx) => (
+            <div
+              key={`${String(corr.incident_id)}-${idx}`}
+              className="p-2 rounded bg-surface border border-border flex flex-col gap-0.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-mono-sm text-primary">
+                  {String(corr.incident_id)}
+                </span>
+                <span className="font-mono text-mono-sm text-on-surface-muted">
+                  {String(corr.relationship)}
+                  {typeof corr.confidence === 'number'
+                    ? ` • ${Math.round(corr.confidence * 100)}% est.`
+                    : ''}
+                </span>
+              </div>
+              {corr.reason && (
+                <p className="font-body text-body-sm text-on-surface-muted break-words">
+                  {String(corr.reason)}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {hypotheses.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="font-label text-label-sm text-on-surface-muted">
+            Unverified AI Hypotheses (not confirmed root cause)
+          </span>
+          <ul className="list-disc pl-5 font-body text-body-sm text-on-surface-muted flex flex-col gap-0.5">
+            {hypotheses.map((h, idx) => (
+              <li key={`${idx}-${h.slice(0, 16)}`} className="break-words">
+                {h}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {actions.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="font-label text-label-sm text-on-surface-muted">
+            AI Investigation Suggestions
+          </span>
+          <ul className="list-disc pl-5 font-body text-body-sm text-on-surface flex flex-col gap-0.5">
+            {actions.map((a, idx) => (
+              <li key={`${idx}-${a.slice(0, 16)}`} className="break-words">
+                {a}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {missing.length > 0 && (
+        <p className="font-body text-body-sm text-on-surface-muted break-words">
+          <span className="font-label text-label-sm">Missing info:</span> {missing.join(', ')}
+        </p>
+      )}
+
+      {(protectedRules.length > 0 || reviewReasons.length > 0) && (
+        <p className="font-mono text-mono-sm text-warning break-words">
+          {[...protectedRules, ...reviewReasons].join(' • ')}
+        </p>
+      )}
+
+      {ai.provider && (
+        <p className="font-mono text-mono-sm text-on-surface-muted">
+          Provider: {String(ai.provider)}
+          {ai.model ? ` / ${String(ai.model)}` : ''}
+          {typeof ai.latency_ms === 'number' ? ` • ${ai.latency_ms} ms` : ''}
+        </p>
+      )}
+    </div>
+  );
+};
+
 const Agent01Card: React.FC<{ summary: AgentExecutionSummary | null }> = ({ summary }) => {
   const res = summary?.result ?? null;
   const classification =
@@ -100,6 +326,10 @@ const Agent01Card: React.FC<{ summary: AgentExecutionSummary | null }> = ({ summ
   const serviceLabel = (normalized?.service as string | undefined) || null;
   const correlationDecision = (correlation?.decision as string | undefined) || null;
   const correlationExplanation = (correlation?.explanation as string | undefined) || null;
+  const aiTriage =
+    res && typeof res.ai_triage === 'object' && res.ai_triage !== null
+      ? (res.ai_triage as Record<string, any>)
+      : null;
 
   return (
     <div className="bg-background border border-border rounded-md p-gutter-md flex flex-col gap-gutter-sm min-w-0">
@@ -125,12 +355,17 @@ const Agent01Card: React.FC<{ summary: AgentExecutionSummary | null }> = ({ summ
         <p className="font-body text-body-sm text-on-surface-muted">
           No triage &amp; correlation execution recorded for this incident yet.
         </p>
-      ) : summary.sanitized ? (
+      ) : summary.sanitized && !res ? (
         <p className="font-body text-body-sm text-on-surface-muted">
           Detailed triage payload is restricted for your role. Execution status: {summary.status}.
         </p>
       ) : (
         <div className="flex flex-col gap-3">
+          {summary.sanitized && (
+            <p className="font-label text-label-sm text-on-surface-muted">
+              Read-only summary (raw execution payloads hidden for VIEWER role).
+            </p>
+          )}
           {summary.error_message && (
             <div className="p-2.5 rounded bg-critical-container border border-critical/40 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-critical shrink-0 mt-0.5" aria-hidden="true" />
@@ -214,6 +449,8 @@ const Agent01Card: React.FC<{ summary: AgentExecutionSummary | null }> = ({ summ
             </div>
           )}
 
+          {aiTriage && <Agent01AISection ai={aiTriage} />}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border font-mono text-mono-sm text-on-surface-muted">
             <span className="truncate" title={summary.execution_id || ''}>
               ID: {summary.execution_id ? `${summary.execution_id.slice(0, 13)}…` : '—'}
@@ -264,12 +501,17 @@ const Agent02Card: React.FC<{ summary: AgentExecutionSummary | null }> = ({ summ
         <p className="font-body text-body-sm text-on-surface-muted">
           No root cause analysis execution recorded for this incident yet.
         </p>
-      ) : summary.sanitized ? (
+      ) : summary.sanitized && !res ? (
         <p className="font-body text-body-sm text-on-surface-muted">
           Detailed diagnostic payload is restricted for your role. Execution status: {summary.status}.
         </p>
       ) : (
         <div className="flex flex-col gap-3">
+          {summary.sanitized && (
+            <p className="font-label text-label-sm text-on-surface-muted">
+              Read-only summary (raw execution payloads hidden for VIEWER role).
+            </p>
+          )}
           {summary.error_message && (
             <div className="p-2.5 rounded bg-critical-container border border-critical/40 flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-critical shrink-0 mt-0.5" aria-hidden="true" />
