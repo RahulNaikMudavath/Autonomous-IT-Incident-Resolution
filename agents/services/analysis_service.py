@@ -53,6 +53,110 @@ def _validate_incident_id(incident_id: str) -> str:
     return cleaned
 
 
+def _build_viewer_safe_result(
+    agent_id: str,
+    raw_result: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Return a curated, non-sensitive summary for VIEWER users (no raw inputs/logs/emails)."""
+    if not isinstance(raw_result, dict):
+        return None
+
+    if agent_id == AGENT_01_ID:
+        safe: dict[str, Any] = {}
+        raw_cls = raw_result.get("classification")
+        if isinstance(raw_cls, dict):
+            safe["classification"] = {
+                k: raw_cls.get(k)
+                for k in ("category", "subcategory", "category_display_name", "subcategory_display_name")
+                if raw_cls.get(k) is not None
+            }
+        if raw_result.get("severity") is not None:
+            safe["severity"] = raw_result.get("severity")
+        if raw_result.get("priority") is not None:
+            safe["priority"] = raw_result.get("priority")
+        raw_norm = raw_result.get("normalized_incident")
+        if isinstance(raw_norm, dict) and raw_norm.get("service"):
+            safe["normalized_incident"] = {"service": str(raw_norm["service"])}
+        raw_corr = raw_result.get("correlation")
+        if isinstance(raw_corr, dict):
+            safe["correlation"] = {
+                k: raw_corr.get(k)
+                for k in ("decision", "explanation")
+                if raw_corr.get(k) is not None
+            }
+        if isinstance(raw_result.get("correlated_incident_ids"), list):
+            safe["correlated_incident_ids"] = [
+                str(cid) for cid in raw_result["correlated_incident_ids"]
+            ]
+        raw_ai = raw_result.get("ai_triage")
+        if isinstance(raw_ai, dict):
+            ai_safe: dict[str, Any] = {
+                k: raw_ai.get(k)
+                for k in (
+                    "ai_enabled",
+                    "ai_assisted",
+                    "ai_status",
+                    "summary",
+                    "unverified_hypotheses",
+                    "recommended_actions",
+                    "missing_information",
+                    "requires_human_review",
+                    "review_reasons",
+                    "provider",
+                    "model",
+                    "latency_ms",
+                    "fallback_reason",
+                )
+                if raw_ai.get(k) is not None
+            }
+            if isinstance(raw_ai.get("classification"), dict):
+                ai_safe["classification"] = {
+                    k: raw_ai["classification"].get(k)
+                    for k in ("category", "subcategory", "confidence", "reason")
+                    if raw_ai["classification"].get(k) is not None
+                }
+            if isinstance(raw_ai.get("severity_assessment"), dict):
+                ai_safe["severity_assessment"] = {
+                    k: raw_ai["severity_assessment"].get(k)
+                    for k in ("suggested_severity", "confidence", "reason")
+                    if raw_ai["severity_assessment"].get(k) is not None
+                }
+            if isinstance(raw_ai.get("correlated_incidents"), list):
+                ai_safe["correlated_incidents"] = [
+                    {
+                        k: item.get(k)
+                        for k in ("incident_id", "relationship", "confidence", "reason")
+                        if item.get(k) is not None
+                    }
+                    for item in raw_ai["correlated_incidents"]
+                    if isinstance(item, dict) and item.get("incident_id")
+                ]
+            safe["ai_triage"] = ai_safe
+        return safe
+
+    if agent_id == AGENT_02_ID:
+        return {
+            k: raw_result.get(k)
+            for k in (
+                "agent_id",
+                "incident_id",
+                "status",
+                "analysis_method",
+                "category",
+                "probable_root_cause",
+                "confidence",
+                "confidence_type",
+                "requires_manual_verification",
+                "evidence",
+                "recommended_actions",
+                "upstream_execution_id",
+            )
+            if raw_result.get(k) is not None
+        }
+
+    return None
+
+
 def _format_agent_summary(
     record: dict[str, Any] | None,
     *,
@@ -60,16 +164,22 @@ def _format_agent_summary(
 ) -> dict[str, Any] | None:
     if record is None:
         return None
+    is_viewer = role.strip().upper() == "VIEWER"
     sanitized = sanitize_execution_for_role(record, role)
-    output_data = sanitized.get("output_data")
+    raw_output_data = record.get("output_data")
+    sanitized_output = sanitized.get("output_data")
     result_data: dict[str, Any] | None = None
     warnings: list[str] = []
-    if isinstance(output_data, dict):
-        raw_result = output_data.get("result")
+    if isinstance(raw_output_data, dict):
+        raw_result = raw_output_data.get("result")
         if isinstance(raw_result, dict):
-            result_data = raw_result
-        raw_warnings = output_data.get("warnings")
-        if isinstance(raw_warnings, list):
+            result_data = (
+                _build_viewer_safe_result(str(sanitized.get("agent_id") or ""), raw_result)
+                if is_viewer
+                else raw_result
+            )
+        raw_warnings = raw_output_data.get("warnings")
+        if isinstance(raw_warnings, list) and not is_viewer:
             warnings = [str(w) for w in raw_warnings]
 
     agent_id = str(sanitized.get("agent_id") or "")
@@ -87,7 +197,7 @@ def _format_agent_summary(
         "error_message": sanitized.get("error_message"),
         "result": result_data,
         "warnings": warnings,
-        "output": output_data,
+        "output": None if is_viewer else sanitized_output,
         "sanitized": bool(sanitized.get("sanitized", False)),
     }
 
@@ -121,6 +231,38 @@ def _compact_correlation_summary(correlation: dict[str, Any] | None) -> dict[str
     return summary
 
 
+def _compact_ai_triage_summary(ai_triage: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Keep validated AI triage handoff compact and explicitly tagged as unverified."""
+    if not isinstance(ai_triage, dict):
+        return None
+    summary: dict[str, Any] = {
+        "ai_enabled": bool(ai_triage.get("ai_enabled", False)),
+        "ai_assisted": bool(ai_triage.get("ai_assisted", False)),
+        "ai_status": ai_triage.get("ai_status"),
+        "advisory_label": "UNVERIFIED_AI_RECOMMENDATIONS",
+        "requires_human_review": bool(ai_triage.get("requires_human_review", False)),
+    }
+    if ai_triage.get("summary"):
+        summary["summary"] = str(ai_triage["summary"])[:800]
+    if isinstance(ai_triage.get("unverified_hypotheses"), list):
+        summary["unverified_hypotheses"] = [
+            str(h)[:240] for h in ai_triage["unverified_hypotheses"][:6]
+        ]
+    if isinstance(ai_triage.get("recommended_actions"), list):
+        summary["recommended_actions"] = [
+            str(a)[:240] for a in ai_triage["recommended_actions"][:8]
+        ]
+    if isinstance(ai_triage.get("correlated_incidents"), list):
+        summary["ai_correlated_incident_ids"] = [
+            str(item.get("incident_id"))
+            for item in ai_triage["correlated_incidents"]
+            if isinstance(item, dict) and item.get("incident_id")
+        ][:10]
+    if isinstance(ai_triage.get("hybrid_decision"), dict):
+        summary["hybrid_decision"] = ai_triage["hybrid_decision"]
+    return summary
+
+
 def _build_agent_02_payload(
     *,
     incident: dict[str, Any],
@@ -132,6 +274,7 @@ def _build_agent_02_payload(
     classification = a1_result.get("classification") if isinstance(a1_result.get("classification"), dict) else None
     raw_correlation = a1_result.get("correlation") if isinstance(a1_result.get("correlation"), dict) else None
     compact_correlation = _compact_correlation_summary(raw_correlation)
+    compact_ai = _compact_ai_triage_summary(a1_result.get("ai_triage"))
     correlated_ids = (
         [str(cid) for cid in a1_result.get("correlated_incident_ids", []) if str(cid).strip()]
         if isinstance(a1_result.get("correlated_incident_ids"), list)
@@ -151,6 +294,7 @@ def _build_agent_02_payload(
             "priority": a1_result.get("priority"),
             "correlation": compact_correlation,
             "correlated_incident_ids": correlated_ids,
+            "ai_triage": compact_ai,
         },
         "warnings": (
             list(agent_01_output.get("warnings", []))[:10]
@@ -187,6 +331,7 @@ def _build_agent_02_payload(
         "classification": classification,
         "correlation": compact_correlation,
         "correlated_incident_ids": correlated_ids,
+        "ai_triage": compact_ai,
     }
 
 

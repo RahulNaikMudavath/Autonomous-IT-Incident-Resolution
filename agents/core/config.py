@@ -58,6 +58,15 @@ class AgentFoundationConfig(BaseModel):
     triage_correlation_classification_cache_size: int = Field(default=2048, ge=0, le=50000)
     triage_correlation_classification_cache_ttl_seconds: int = Field(default=300, ge=1, le=86400)
     triage_correlation_diagnostics_enabled: bool = False
+    triage_ai_enabled: bool = False
+    triage_ai_provider: str = Field(default="gemini", min_length=1, max_length=32)
+    triage_ai_model: str = Field(default="", max_length=120)
+    triage_ai_timeout_seconds: float = Field(default=15.0, gt=0.0, le=120.0)
+    triage_ai_max_retries: int = Field(default=1, ge=0, le=3)
+    triage_ai_min_confidence: float = Field(default=0.75, gt=0.0, le=1.0)
+    triage_ai_max_candidates: int = Field(default=10, ge=1, le=25)
+    triage_ai_max_context_chars: int = Field(default=12000, ge=1000, le=32000)
+    triage_ai_fallback_enabled: bool = True
 
     @model_validator(mode="after")
     def _validate_classification_thresholds(self) -> "AgentFoundationConfig":
@@ -159,6 +168,15 @@ class AgentFoundationConfig(BaseModel):
             "triage_correlation_classification_cache_size": self.triage_correlation_classification_cache_size,
             "triage_correlation_classification_cache_ttl_seconds": self.triage_correlation_classification_cache_ttl_seconds,
             "triage_correlation_diagnostics_enabled": self.triage_correlation_diagnostics_enabled,
+            "triage_ai_enabled": self.triage_ai_enabled,
+            "triage_ai_provider": self.triage_ai_provider,
+            "triage_ai_model": self.triage_ai_model,
+            "triage_ai_timeout_seconds": self.triage_ai_timeout_seconds,
+            "triage_ai_max_retries": self.triage_ai_max_retries,
+            "triage_ai_min_confidence": self.triage_ai_min_confidence,
+            "triage_ai_max_candidates": self.triage_ai_max_candidates,
+            "triage_ai_max_context_chars": self.triage_ai_max_context_chars,
+            "triage_ai_fallback_enabled": self.triage_ai_fallback_enabled,
         }
 
 
@@ -217,4 +235,13 @@ def load_agent_config() -> AgentFoundationConfig:
         triage_correlation_classification_cache_size=int(settings.triage_correlation_classification_cache_size),
         triage_correlation_classification_cache_ttl_seconds=int(settings.triage_correlation_classification_cache_ttl_seconds),
         triage_correlation_diagnostics_enabled=bool(settings.triage_correlation_diagnostics_enabled),
+        triage_ai_enabled=bool(settings.triage_ai_enabled),
+        triage_ai_provider=str(settings.triage_ai_provider),
+        triage_ai_model=str(settings.triage_ai_model),
+        triage_ai_timeout_seconds=float(settings.triage_ai_timeout_seconds),
+        triage_ai_max_retries=int(settings.triage_ai_max_retries),
+        triage_ai_min_confidence=float(settings.triage_ai_min_confidence),
+        triage_ai_max_candidates=int(settings.triage_ai_max_candidates),
+        triage_ai_max_context_chars=int(settings.triage_ai_max_context_chars),
+        triage_ai_fallback_enabled=bool(settings.triage_ai_fallback_enabled),
     )

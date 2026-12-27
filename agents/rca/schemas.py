@@ -43,6 +43,7 @@ class RCAInputPayload(BaseModel):
     classification: dict[str, Any] | None = None
     correlation: dict[str, Any] | None = None
     correlated_incident_ids: list[str] = Field(default_factory=list)
+    ai_triage: dict[str, Any] | None = None
 
     @field_validator("incident_id", "title", "description", "severity", "service", "upstream_execution_id", "upstream_agent_id")
     @classmethod

@@ -173,6 +173,17 @@ class Settings(BaseSettings):
     triage_correlation_classification_cache_ttl_seconds: int = 300
     triage_correlation_diagnostics_enabled: bool = False
 
+    # Agent 01 — Step 1.7 AI-Assisted Intelligent Triage & Correlation (disabled by default)
+    triage_ai_enabled: bool = False
+    triage_ai_provider: str = "gemini"
+    triage_ai_model: str = ""
+    triage_ai_timeout_seconds: float = 15.0
+    triage_ai_max_retries: int = 1
+    triage_ai_min_confidence: float = 0.75
+    triage_ai_max_candidates: int = 10
+    triage_ai_max_context_chars: int = 12000
+    triage_ai_fallback_enabled: bool = True
+
     @field_validator(
         "triage_classification_min_confidence",
         "triage_classification_high_confidence",
@@ -329,6 +340,54 @@ class Settings(BaseSettings):
         num = int(value)
         if num < 1 or num > 1000:
             raise ValueError("triage_deduplication_max_candidates must be between 1 and 1000")
+        return num
+
+    @field_validator("triage_ai_provider")
+    @classmethod
+    def _validate_triage_ai_provider(cls, value: str) -> str:
+        cleaned = (value or "gemini").strip().lower()
+        if not cleaned or len(cleaned) > 32:
+            raise ValueError("triage_ai_provider must be 1 to 32 non-blank characters")
+        return cleaned
+
+    @field_validator("triage_ai_timeout_seconds")
+    @classmethod
+    def _validate_triage_ai_timeout(cls, value: float) -> float:
+        num = float(value)
+        if not math.isfinite(num) or num <= 0.0 or num > 120.0:
+            raise ValueError("triage_ai_timeout_seconds must be finite, > 0, and <= 120")
+        return num
+
+    @field_validator("triage_ai_max_retries")
+    @classmethod
+    def _validate_triage_ai_retries(cls, value: int) -> int:
+        num = int(value)
+        if num < 0 or num > 3:
+            raise ValueError("triage_ai_max_retries must be between 0 and 3")
+        return num
+
+    @field_validator("triage_ai_min_confidence")
+    @classmethod
+    def _validate_triage_ai_min_confidence(cls, value: float) -> float:
+        num = float(value)
+        if not math.isfinite(num) or not (0.0 < num <= 1.0):
+            raise ValueError("triage_ai_min_confidence must be > 0.0 and <= 1.0")
+        return num
+
+    @field_validator("triage_ai_max_candidates")
+    @classmethod
+    def _validate_triage_ai_max_candidates(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 25:
+            raise ValueError("triage_ai_max_candidates must be between 1 and 25")
+        return num
+
+    @field_validator("triage_ai_max_context_chars")
+    @classmethod
+    def _validate_triage_ai_max_context_chars(cls, value: int) -> int:
+        num = int(value)
+        if num < 1000 or num > 32000:
+            raise ValueError("triage_ai_max_context_chars must be between 1000 and 32000")
         return num
 
     @model_validator(mode="after")
