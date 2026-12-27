@@ -1,6 +1,7 @@
 """Specificity-aware, transparent, bounded evidence-based scoring (Step 1.3.2)."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -136,19 +137,25 @@ def _spans_overlap(start: int, end: int, blocked: tuple[tuple[int, int], ...]) -
     return any(start < b_end and b_start < end for b_start, b_end in blocked)
 
 
+@lru_cache(maxsize=2048)
+def _compile_condition_pattern(kind: str, value: str) -> re.Pattern[str] | None:
+    if kind == "regex":
+        return re.compile(value, re.IGNORECASE | re.UNICODE)
+    if kind in ("phrase", "keyword"):
+        escaped = re.escape(value.strip())
+        escaped = re.sub(r"\\ ", r"\\s+", escaped)
+        return re.compile(rf"(?<!\w){escaped}(?!\w)", re.IGNORECASE | re.UNICODE)
+    return None
+
+
 def _match_single_text(
     condition: MatchCondition,
     text: str,
     *,
     blocked_spans: tuple[tuple[int, int], ...] = (),
 ) -> str | None:
-    if condition.kind == "regex":
-        pattern = re.compile(condition.value, re.IGNORECASE | re.UNICODE)
-    elif condition.kind in ("phrase", "keyword"):
-        escaped = re.escape(condition.value.strip())
-        escaped = re.sub(r"\\ ", r"\\s+", escaped)
-        pattern = re.compile(rf"(?<!\w){escaped}(?!\w)", re.IGNORECASE | re.UNICODE)
-    else:
+    pattern = _compile_condition_pattern(condition.kind, condition.value)
+    if pattern is None:
         return None
     for m in pattern.finditer(text):
         if blocked_spans and _spans_overlap(m.start(), m.end(), blocked_spans):

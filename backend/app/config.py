@@ -121,7 +121,7 @@ class Settings(BaseSettings):
     alertmanager_webhook_secret: str = ""
     webhook_secret: str = ""
 
-    # Shared Multi-Agent Foundation Configuration (Step 1.1–1.5)
+    # Shared Multi-Agent Foundation Configuration (Step 1.1–1.6)
     agents_enabled: bool = True
     triage_agent_enabled: bool = True
     agent_execution_timeout_seconds: float = 30.0
@@ -147,6 +147,30 @@ class Settings(BaseSettings):
     triage_deduplication_min_evidence_coverage: float = 0.70
     triage_deduplication_high_confidence: float = 0.85
     triage_deduplication_max_candidates: int = 100
+    triage_correlation_enabled: bool = True
+    triage_correlation_policy_version: str = "1.1.0"
+    triage_correlation_strong_window_minutes: int = 5
+    triage_correlation_window_minutes: int = 30
+    triage_correlation_extended_window_minutes: int = 120
+    triage_correlation_active_window_minutes: int = 1440
+    triage_correlation_clock_skew_seconds: int = 120
+    triage_correlation_strong_threshold: float = 0.80
+    triage_correlation_possible_threshold: float = 0.60
+    triage_correlation_min_evidence_coverage: float = 0.60
+    triage_correlation_high_confidence: float = 0.85
+    triage_correlation_medium_confidence: float = 0.65
+    triage_correlation_max_candidates: int = 200
+    triage_correlation_max_graph_depth: int = 3
+    triage_correlation_max_visited_nodes: int = 500
+    triage_correlation_max_group_size: int = 50
+    triage_correlation_max_group_depth: int = 3
+    triage_correlation_temporal_decay_minutes: float = 15.0
+    triage_correlation_min_dependency_reliability: float = 0.60
+    triage_correlation_min_topology_reliability: float = 0.60
+    triage_correlation_max_verification_age_days: int = 30
+    triage_correlation_classification_cache_size: int = 2048
+    triage_correlation_classification_cache_ttl_seconds: int = 300
+    triage_correlation_diagnostics_enabled: bool = False
 
     @field_validator(
         "triage_classification_min_confidence",
@@ -158,6 +182,13 @@ class Settings(BaseSettings):
         "triage_deduplication_possible_threshold",
         "triage_deduplication_min_evidence_coverage",
         "triage_deduplication_high_confidence",
+        "triage_correlation_strong_threshold",
+        "triage_correlation_possible_threshold",
+        "triage_correlation_min_evidence_coverage",
+        "triage_correlation_high_confidence",
+        "triage_correlation_medium_confidence",
+        "triage_correlation_min_dependency_reliability",
+        "triage_correlation_min_topology_reliability",
     )
     @classmethod
     def _validate_classification_confidence(cls, value: float) -> float:
@@ -178,6 +209,7 @@ class Settings(BaseSettings):
         "triage_assessment_policy_version",
         "triage_deduplication_policy_version",
         "triage_deduplication_fingerprint_version",
+        "triage_correlation_policy_version",
     )
     @classmethod
     def _validate_policy_version_str(cls, value: str) -> str:
@@ -202,12 +234,92 @@ class Settings(BaseSettings):
             raise ValueError("triage_deduplication_active_window_minutes must be between 1 and 43200")
         return num
 
-    @field_validator("triage_deduplication_clock_skew_seconds")
+    @field_validator("triage_deduplication_clock_skew_seconds", "triage_correlation_clock_skew_seconds")
     @classmethod
     def _validate_dedup_clock_skew(cls, value: int) -> int:
         num = int(value)
         if num < 0 or num > 3600:
-            raise ValueError("triage_deduplication_clock_skew_seconds must be between 0 and 3600")
+            raise ValueError("clock_skew_seconds must be between 0 and 3600")
+        return num
+
+    @field_validator("triage_correlation_strong_window_minutes", "triage_correlation_window_minutes", "triage_correlation_extended_window_minutes")
+    @classmethod
+    def _validate_corr_windows(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 10080:
+            raise ValueError("correlation windows must be between 1 and 10080 minutes")
+        return num
+
+    @field_validator("triage_correlation_active_window_minutes")
+    @classmethod
+    def _validate_corr_active_window(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 43200:
+            raise ValueError("triage_correlation_active_window_minutes must be between 1 and 43200")
+        return num
+
+    @field_validator("triage_correlation_max_candidates")
+    @classmethod
+    def _validate_corr_max_candidates(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 2000:
+            raise ValueError("triage_correlation_max_candidates must be between 1 and 2000")
+        return num
+
+    @field_validator("triage_correlation_max_graph_depth", "triage_correlation_max_group_depth")
+    @classmethod
+    def _validate_corr_depth(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 10:
+            raise ValueError("correlation traversal depth must be between 1 and 10")
+        return num
+
+    @field_validator("triage_correlation_max_visited_nodes")
+    @classmethod
+    def _validate_corr_visited_nodes(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 5000:
+            raise ValueError("triage_correlation_max_visited_nodes must be between 1 and 5000")
+        return num
+
+    @field_validator("triage_correlation_max_group_size")
+    @classmethod
+    def _validate_corr_group_size(cls, value: int) -> int:
+        num = int(value)
+        if num < 2 or num > 500:
+            raise ValueError("triage_correlation_max_group_size must be between 2 and 500")
+        return num
+
+    @field_validator("triage_correlation_temporal_decay_minutes")
+    @classmethod
+    def _validate_corr_decay(cls, value: float) -> float:
+        num = float(value)
+        if not math.isfinite(num) or num <= 0.0 or num > 10080.0:
+            raise ValueError("triage_correlation_temporal_decay_minutes must be finite, > 0, and <= 10080")
+        return num
+
+    @field_validator("triage_correlation_max_verification_age_days")
+    @classmethod
+    def _validate_corr_verification_age(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 3650:
+            raise ValueError("triage_correlation_max_verification_age_days must be between 1 and 3650")
+        return num
+
+    @field_validator("triage_correlation_classification_cache_size")
+    @classmethod
+    def _validate_corr_cache_size(cls, value: int) -> int:
+        num = int(value)
+        if num < 0 or num > 50000:
+            raise ValueError("triage_correlation_classification_cache_size must be between 0 and 50000")
+        return num
+
+    @field_validator("triage_correlation_classification_cache_ttl_seconds")
+    @classmethod
+    def _validate_corr_cache_ttl(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 86400:
+            raise ValueError("triage_correlation_classification_cache_ttl_seconds must be between 1 and 86400")
         return num
 
     @field_validator("triage_deduplication_max_candidates")
@@ -235,6 +347,23 @@ class Settings(BaseSettings):
         if self.triage_deduplication_active_window_minutes < self.triage_deduplication_window_minutes:
             raise ValueError(
                 "triage_deduplication_active_window_minutes must be >= triage_deduplication_window_minutes"
+            )
+        if self.triage_correlation_possible_threshold > self.triage_correlation_strong_threshold:
+            raise ValueError(
+                "triage_correlation_possible_threshold must be <= triage_correlation_strong_threshold"
+            )
+        if self.triage_correlation_medium_confidence > self.triage_correlation_high_confidence:
+            raise ValueError(
+                "triage_correlation_medium_confidence must be <= triage_correlation_high_confidence"
+            )
+        if not (
+            self.triage_correlation_strong_window_minutes
+            <= self.triage_correlation_window_minutes
+            <= self.triage_correlation_extended_window_minutes
+            <= self.triage_correlation_active_window_minutes
+        ):
+            raise ValueError(
+                "correlation windows must satisfy strong <= standard <= extended <= active"
             )
         return self
 

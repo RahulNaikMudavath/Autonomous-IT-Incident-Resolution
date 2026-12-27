@@ -1,4 +1,4 @@
-"""Agent 01 — Triage & Correlation Agent (Step 1.5: incident deduplication)."""
+"""Agent 01 — Triage & Correlation Agent (Step 1.6: incident correlation)."""
 
 from datetime import datetime, timezone
 import time
@@ -15,6 +15,8 @@ from agents.triage.assessment.enums import AssessmentBasis, AssessmentStatus
 from agents.triage.assessment.policy import AssessmentPolicy
 from agents.triage.classification.classifier import IncidentClassifier
 from agents.triage.classification.scorer import ClassificationPolicy
+from agents.triage.correlation.engine import CorrelationEngine
+from agents.triage.correlation.policy import CorrelationPolicy
 from agents.triage.deduplication.engine import DeduplicationEngine
 from agents.triage.deduplication.policy import DeduplicationPolicy
 from agents.triage.ingestion import IncidentIngestionService
@@ -23,21 +25,20 @@ from agents.triage.schemas import TriageInputPayload, TriageResultPayload
 
 
 class TriageCorrelationAgent(BaseAgent):
-    """Step 1.5 implementation for Agent 01.
+    """Step 1.6 implementation for Agent 01.
 
-    Validates, ingests, normalizes, classifies, assesses severity/priority, and
-    produces deterministic, recommendation-only incident deduplication results
-    with versioned SHA-256 fingerprints. Never merges, deletes, closes, or
-    mutates incident records. Correlation, RCA, LLM calls, and remediation
-    remain unimplemented.
+    Validates, ingests, normalizes, classifies, assesses severity/priority,
+    produces deterministic deduplication recommendations, and computes
+    evidence-driven incident correlation, grouping, cascade analysis, and
+    preliminary root cause hypotheses without mutating incident records.
     """
 
     AGENT_ID = "triage_correlation"
     AGENT_NAME = "Triage & Correlation Agent"
-    AGENT_VERSION = "0.6.0"
+    AGENT_VERSION = "0.7.0"
     DESCRIPTION = (
         "Validates, ingests, normalizes, classifies, assesses severity/priority, "
-        "and produces deterministic, explainable deduplication recommendations."
+        "deduplicates, and correlates incidents with explainable recommendations."
     )
     CAPABILITIES = (
         "input_validation",
@@ -61,6 +62,15 @@ class TriageCorrelationAgent(BaseAgent):
         "similarity_scoring",
         "canonical_incident_recommendation",
         "explainable_deduplication",
+        "incident_correlation",
+        "temporal_correlation",
+        "service_dependency_analysis",
+        "topology_correlation",
+        "incident_relationship_scoring",
+        "incident_grouping",
+        "cascading_failure_detection",
+        "root_cause_candidate_ranking",
+        "explainable_correlation",
     )
 
     def __init__(
@@ -70,6 +80,7 @@ class TriageCorrelationAgent(BaseAgent):
         classifier: IncidentClassifier | None = None,
         assessment_engine: AssessmentEngine | None = None,
         deduplication_engine: DeduplicationEngine | None = None,
+        correlation_engine: CorrelationEngine | None = None,
     ) -> None:
         self.ingestion_service = (
             ingestion_service if ingestion_service is not None else IncidentIngestionService()
@@ -80,6 +91,9 @@ class TriageCorrelationAgent(BaseAgent):
         )
         self.deduplication_engine = (
             deduplication_engine if deduplication_engine is not None else DeduplicationEngine()
+        )
+        self.correlation_engine = (
+            correlation_engine if correlation_engine is not None else CorrelationEngine()
         )
 
     def get_metadata(self) -> AgentMetadata:
@@ -94,6 +108,88 @@ class TriageCorrelationAgent(BaseAgent):
             input_schema_version="1.0",
             output_schema_version="1.0",
             foundation_stage=True,
+        )
+
+    def _correlation_policy_from_context(
+        self, context: AgentExecutionContext
+    ) -> CorrelationPolicy:
+        snap = context.config_snapshot or {}
+        if "triage_correlation_enabled" not in snap:
+            return self.correlation_engine.policy
+        base = self.correlation_engine.policy
+        return base.model_copy(
+            update={
+                "enabled": bool(snap.get("triage_correlation_enabled", True)),
+                "policy_version": str(
+                    snap.get("triage_correlation_policy_version", base.policy_version)
+                ),
+                "strong_window_minutes": int(
+                    snap.get("triage_correlation_strong_window_minutes", base.strong_window_minutes)
+                ),
+                "window_minutes": int(
+                    snap.get("triage_correlation_window_minutes", base.window_minutes)
+                ),
+                "extended_window_minutes": int(
+                    snap.get("triage_correlation_extended_window_minutes", base.extended_window_minutes)
+                ),
+                "active_window_minutes": int(
+                    snap.get("triage_correlation_active_window_minutes", base.active_window_minutes)
+                ),
+                "clock_skew_seconds": int(
+                    snap.get("triage_correlation_clock_skew_seconds", base.clock_skew_seconds)
+                ),
+                "strong_threshold": float(
+                    snap.get("triage_correlation_strong_threshold", base.strong_threshold)
+                ),
+                "possible_threshold": float(
+                    snap.get("triage_correlation_possible_threshold", base.possible_threshold)
+                ),
+                "min_evidence_coverage": float(
+                    snap.get("triage_correlation_min_evidence_coverage", base.min_evidence_coverage)
+                ),
+                "high_confidence": float(
+                    snap.get("triage_correlation_high_confidence", base.high_confidence)
+                ),
+                "medium_confidence": float(
+                    snap.get("triage_correlation_medium_confidence", base.medium_confidence)
+                ),
+                "max_candidates": int(
+                    snap.get("triage_correlation_max_candidates", base.max_candidates)
+                ),
+                "max_graph_depth": int(
+                    snap.get("triage_correlation_max_graph_depth", base.max_graph_depth)
+                ),
+                "max_visited_nodes": int(
+                    snap.get("triage_correlation_max_visited_nodes", base.max_visited_nodes)
+                ),
+                "max_group_size": int(
+                    snap.get("triage_correlation_max_group_size", base.max_group_size)
+                ),
+                "max_group_depth": int(
+                    snap.get("triage_correlation_max_group_depth", base.max_group_depth)
+                ),
+                "temporal_decay_minutes": float(
+                    snap.get("triage_correlation_temporal_decay_minutes", base.temporal_decay_minutes)
+                ),
+                "min_dependency_reliability": float(
+                    snap.get("triage_correlation_min_dependency_reliability", base.min_dependency_reliability)
+                ),
+                "min_topology_reliability": float(
+                    snap.get("triage_correlation_min_topology_reliability", base.min_topology_reliability)
+                ),
+                "topology_stale_days": int(
+                    snap.get("triage_correlation_max_verification_age_days", base.topology_stale_days)
+                ),
+                "classification_cache_size": int(
+                    snap.get("triage_correlation_classification_cache_size", base.classification_cache_size)
+                ),
+                "classification_cache_ttl_seconds": int(
+                    snap.get("triage_correlation_classification_cache_ttl_seconds", base.classification_cache_ttl_seconds)
+                ),
+                "diagnostics_enabled": bool(
+                    snap.get("triage_correlation_diagnostics_enabled", base.diagnostics_enabled)
+                ),
+            }
         )
 
     def _deduplication_policy_from_context(
@@ -260,6 +356,18 @@ class TriageCorrelationAgent(BaseAgent):
             assessed_at=started_at,
         )
 
+        # 14. Deterministic, recommendation-only incident correlation (Step 1.6).
+        corr_policy = self._correlation_policy_from_context(context)
+        correlation = self.correlation_engine.correlate(
+            normalized,
+            classification=classification,
+            assessment=assessment,
+            deduplication=deduplication,
+            authorized_scope_id=context.tenant_id or "default",
+            policy_override=corr_policy,
+            assessed_at=started_at,
+        )
+
         top_severity = (
             None
             if assessment.assessment_status == AssessmentStatus.DISABLED
@@ -285,7 +393,8 @@ class TriageCorrelationAgent(BaseAgent):
             priority=top_priority,
             severity_priority_assessment=assessment.model_dump(mode="json"),
             deduplication=deduplication.model_dump(mode="json"),
-            correlated_incident_ids=[],
+            correlation=correlation.model_dump(mode="json"),
+            correlated_incident_ids=list(correlation.related_incident_ids),
         )
 
         warnings = [
@@ -294,6 +403,7 @@ class TriageCorrelationAgent(BaseAgent):
             *classification.warnings,
             *assessment.warnings,
             *deduplication.warnings,
+            *correlation.warnings,
         ]
 
         completed_at = datetime.now(timezone.utc)

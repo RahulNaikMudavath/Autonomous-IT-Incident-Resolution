@@ -332,3 +332,55 @@ CREATE INDEX IF NOT EXISTS idx_incident_fp_env_ts ON incident_fingerprints(envir
 CREATE INDEX IF NOT EXISTS idx_incident_fp_service_ts ON incident_fingerprints(service_identity, occurrence_timestamp);
 CREATE INDEX IF NOT EXISTS idx_incident_fp_resource_ts ON incident_fingerprints(resource_identity, occurrence_timestamp);
 
+CREATE TABLE IF NOT EXISTS service_dependencies (
+    id TEXT PRIMARY KEY,
+    scope_id TEXT NOT NULL DEFAULT 'default',
+    source_service_id TEXT NOT NULL,
+    target_service_id TEXT NOT NULL,
+    dependency_type TEXT NOT NULL DEFAULT 'http_api',
+    criticality TEXT NOT NULL DEFAULT 'medium' CHECK (criticality IN ('low', 'medium', 'high', 'critical')),
+    environment TEXT,
+    verification_status TEXT NOT NULL DEFAULT 'REPORTED' CHECK (verification_status IN ('VERIFIED', 'REPORTED', 'INFERRED', 'UNKNOWN')),
+    reliability REAL NOT NULL DEFAULT 0.8 CHECK (reliability >= 0.0 AND reliability <= 1.0),
+    evidence_source TEXT NOT NULL DEFAULT 'configuration',
+    valid_from TEXT,
+    valid_until TEXT,
+    last_verified_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (source_service_id != target_service_id),
+    UNIQUE(scope_id, source_service_id, target_service_id, dependency_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_svc_dep_scope_src ON service_dependencies(scope_id, source_service_id);
+CREATE INDEX IF NOT EXISTS idx_svc_dep_scope_tgt ON service_dependencies(scope_id, target_service_id);
+CREATE INDEX IF NOT EXISTS idx_svc_dep_env ON service_dependencies(scope_id, environment);
+
+CREATE TABLE IF NOT EXISTS infrastructure_relationships (
+    id TEXT PRIMARY KEY,
+    scope_id TEXT NOT NULL DEFAULT 'default',
+    source_resource_id TEXT NOT NULL,
+    target_resource_id TEXT NOT NULL,
+    relationship_type TEXT NOT NULL,
+    environment TEXT,
+    verification_status TEXT NOT NULL DEFAULT 'REPORTED' CHECK (verification_status IN ('VERIFIED', 'REPORTED', 'INFERRED', 'UNKNOWN')),
+    reliability REAL NOT NULL DEFAULT 0.8 CHECK (reliability >= 0.0 AND reliability <= 1.0),
+    evidence_source TEXT NOT NULL DEFAULT 'topology',
+    last_verified_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (source_resource_id != target_resource_id),
+    UNIQUE(scope_id, source_resource_id, target_resource_id, relationship_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_infra_rel_scope_src ON infrastructure_relationships(scope_id, source_resource_id);
+CREATE INDEX IF NOT EXISTS idx_infra_rel_scope_tgt ON infrastructure_relationships(scope_id, target_resource_id);
+CREATE INDEX IF NOT EXISTS idx_infra_rel_type ON infrastructure_relationships(scope_id, relationship_type);
+
+-- Migration v9: composite indexes for bounded, scope-safe correlation retrieval
+CREATE INDEX IF NOT EXISTS idx_incidents_opened_at_id ON incidents(opened_at DESC, id ASC);
+CREATE INDEX IF NOT EXISTS idx_incidents_service_opened_at ON incidents(LOWER(service), opened_at DESC);
+CREATE INDEX IF NOT EXISTS idx_incident_fp_scope_svc_ts ON incident_fingerprints(authorized_scope_id, LOWER(service_identity), occurrence_timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_incident_fp_scope_res_ts ON incident_fingerprints(authorized_scope_id, LOWER(resource_identity), occurrence_timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_incident_fp_scope_ts ON incident_fingerprints(authorized_scope_id, occurrence_timestamp DESC);
+

@@ -1,0 +1,118 @@
+[
+  {
+    "case_id": "V2-DB-01", "family": "database_cascade", "expected_related": true,
+    "expected_direction": "CURRENT_TO_CANDIDATE", "expected_root_cause_id": "V2-DB-01A",
+    "expected_relationship_types": ["SERVICE_DEPENDENCY", "POTENTIAL_CAUSE_OF"], "expected_cascade": true,
+    "current": {"id": "V2-DB-01A", "title": "Inventory database connection pool exhaustion", "summary_text": "PgBouncer max_client_conn saturated on inventory-db", "service": "inventory-db", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:00:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-DB-01B", "title": "Cart service connection timeout errors", "summary_text": "Connection timeout acquiring DB connection from inventory-db", "service": "cart-svc", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:01:20Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-DB-02", "family": "database_cascade", "expected_related": true,
+    "expected_direction": "CANDIDATE_TO_CURRENT", "expected_root_cause_id": "V2-DB-02B",
+    "expected_relationship_types": ["SERVICE_DEPENDENCY", "POTENTIAL_EFFECT_OF"], "expected_cascade": true,
+    "current": {"id": "V2-DB-02A", "title": "Cart HTTP 502 Bad Gateway responses", "summary_text": "Upstream bad gateway failures returning HTTP 502", "service": "cart-svc", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:05:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-DB-02B", "title": "Inventory database unavailable", "summary_text": "Primary inventory-db unreachable and rejecting SQL traffic", "service": "inventory-db", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:03:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-STR-01", "family": "storage_exhaustion", "expected_related": true,
+    "expected_direction": "CURRENT_TO_CANDIDATE", "expected_root_cause_id": "V2-STR-01A",
+    "expected_relationship_types": ["SERVICE_DEPENDENCY", "SHARED_INFRASTRUCTURE"], "expected_cascade": true,
+    "current": {"id": "V2-STR-01A", "title": "Disk space exhaustion on nvme-vol-09", "summary_text": "No space left on device nvme-vol-09 at 99% utilization", "service": "nvme-vol-09", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:10:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-STR-01B", "title": "Inventory database unavailable for writes", "summary_text": "WAL write halted; database unavailable", "service": "inventory-db", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:11:10Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-DNS-01", "family": "dns_failure", "expected_related": true,
+    "expected_direction": "CURRENT_TO_CANDIDATE", "expected_root_cause_id": "V2-DNS-01A",
+    "expected_relationship_types": ["SERVICE_DEPENDENCY", "POTENTIAL_CAUSE_OF"], "expected_cascade": true,
+    "current": {"id": "V2-DNS-01A", "title": "DNS resolution failure on kube-dns", "summary_text": "Elevated NXDOMAIN and DNS timeout responses", "service": "kube-dns", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:15:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-DNS-01B", "title": "Identity service connection timeout", "summary_text": "Name resolution and connection timeout contacting upstream", "service": "identity-svc", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:16:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-MSG-01", "family": "messaging_backlog", "expected_related": true,
+    "expected_direction": "CURRENT_TO_CANDIDATE", "expected_root_cause_id": "V2-MSG-01A",
+    "expected_relationship_types": ["SERVICE_DEPENDENCY", "SHARED_INFRASTRUCTURE"], "expected_cascade": true,
+    "current": {"id": "V2-MSG-01A", "title": "Kafka broker unavailable", "summary_text": "Message broker unreachable refusing producer writes", "service": "events-kafka", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:20:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-MSG-01B", "title": "Ledger consumer lag spiking", "summary_text": "Kafka consumer lag and queue backlog increasing rapidly", "service": "ledger-consumer", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:21:30Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-K8S-01", "family": "kubernetes_shared_node", "expected_related": true,
+    "expected_direction": "SYMMETRIC", "expected_root_cause_id": "worker-node-12",
+    "expected_relationship_types": ["SHARED_INFRASTRUCTURE"], "expected_cascade": false,
+    "current": {"id": "V2-K8S-01A", "title": "Billing pod eviction on worker-node-12", "summary_text": "Pod evicted due to node memory pressure", "service": "pod-billing-a", "host": "worker-node-12", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:25:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-K8S-01B", "title": "Search pod restart loop", "summary_text": "Container restarted on worker-node-12 after pressure event", "service": "pod-search-b", "host": "worker-node-12", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:26:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-K8S-NEG-01", "family": "kubernetes_hard_negative", "expected_related": false,
+    "current": {"id": "V2-K8SN-01A", "title": "Billing pod restart loop", "summary_text": "Container restarted on worker-node-12", "service": "pod-billing-a", "host": "worker-node-12", "environment": "prod", "severity": "Medium", "status": "Investigating", "opened_at": "2026-12-27T09:25:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-K8SN-01B", "title": "Other pod restart loop", "summary_text": "Container restarted on worker-node-99", "service": "pod-other-c", "host": "worker-node-99", "environment": "prod", "severity": "Medium", "status": "Investigating", "opened_at": "2026-12-27T09:25:30Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-K8S-NEG-02", "family": "kubernetes_stale_topology", "expected_related": false, "allow_abstain": true,
+    "current": {"id": "V2-K8SN-02A", "title": "Stale pod eviction", "summary_text": "Pod evicted", "service": "stale-pod-1", "environment": "prod", "severity": "Medium", "status": "Investigating", "opened_at": "2026-12-27T09:25:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-K8SN-02B", "title": "Stale pod restart", "summary_text": "Container restart observed", "service": "stale-pod-2", "environment": "prod", "severity": "Medium", "status": "Investigating", "opened_at": "2026-12-27T09:26:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-SHARED-INFRA-01", "family": "shared_infrastructure", "expected_related": true,
+    "expected_direction": "SYMMETRIC", "expected_root_cause_id": "shared-nas-01",
+    "expected_relationship_types": ["SHARED_INFRASTRUCTURE"], "expected_cascade": false,
+    "current": {"id": "V2-INF-01A", "title": "Filesystem error reading shared-nas-01", "summary_text": "EXT4-FS error and read-only file system mount", "service": "app-shared-a", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:30:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-INF-01B", "title": "Disk space exhaustion writing shared-nas-01", "summary_text": "No space left on device on shared volume", "service": "app-shared-b", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:31:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-NET-01", "family": "network_partition", "expected_related": true,
+    "expected_direction": "CANDIDATE_TO_CURRENT", "expected_relationship_types": ["SERVICE_DEPENDENCY", "SHARED_INFRASTRUCTURE"], "expected_cascade": true,
+    "current": {"id": "V2-NET-01A", "title": "Application connection timeout errors", "summary_text": "Repeated connection timeout and packet loss across rack", "service": "net-app", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:36:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-NET-01B", "title": "Network unreachable on switch net-switch-1", "summary_text": "BGP flap and packet loss causing network unreachable", "service": "net-switch-1", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:35:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-UNREL-01", "family": "unrelated_simultaneous", "expected_related": false,
+    "current": {"id": "V2-UNR-01A", "title": "SSL certificate expiring soon", "summary_text": "TLS certificate expiration warning in 4 days", "service": "edge-gw", "environment": "prod", "severity": "Medium", "status": "Investigating", "opened_at": "2026-12-27T09:40:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-UNR-01B", "title": "High CPU utilization on analytics worker", "summary_text": "CPU saturation at 94% on reporting batch job", "service": "reports-svc", "environment": "prod", "severity": "Medium", "status": "Investigating", "opened_at": "2026-12-27T09:40:15Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-UNREL-02", "family": "unrelated_outside_window", "expected_related": false,
+    "current": {"id": "V2-UNR-02A", "title": "Disk space exhaustion on reports", "summary_text": "Disk full 98%", "service": "reports-svc", "environment": "prod", "severity": "High", "status": "Resolved", "opened_at": "2026-12-20T09:00:00Z", "resolved_at": "2026-12-20T10:00:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-UNR-02B", "title": "High memory pressure on pricing", "summary_text": "High memory alert", "service": "pricing-svc", "environment": "prod", "severity": "Medium", "status": "Investigating", "opened_at": "2026-12-27T09:00:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-XENV-NEG-01", "family": "cross_environment", "expected_related": false,
+    "current": {"id": "V2-XENV-01A", "title": "Pricing cache outage", "summary_text": "Redis unreachable", "service": "redis-main", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:45:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-XENV-01B", "title": "Pricing service timeout", "summary_text": "Timeout reaching cache", "service": "pricing-svc", "environment": "staging", "severity": "Medium", "status": "Investigating", "opened_at": "2026-12-27T09:45:20Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-STALE-DEP-01", "family": "stale_dependency", "expected_related": false, "allow_abstain": true,
+    "current": {"id": "V2-STALE-01A", "title": "Legacy database unavailable", "summary_text": "Database unreachable", "service": "legacy-db", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:50:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-STALE-01B", "title": "Legacy service HTTP 502 spike", "summary_text": "HTTP 502 errors", "service": "legacy-svc", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:51:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-UNK-FRESH-01", "family": "unknown_freshness", "expected_related": false, "allow_abstain": true,
+    "current": {"id": "V2-UNKF-01A", "title": "Unverified database unavailable", "summary_text": "Database unreachable", "service": "unverified-db", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:52:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-UNKF-01B", "title": "Unverified service timeout", "summary_text": "Connection timeout", "service": "unverified-svc", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:53:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-UNK-TYPE-01", "family": "unrecognized_topology_type", "expected_related": false, "allow_abstain": true,
+    "current": {"id": "V2-UNKT-01A", "title": "Service A errors", "summary_text": "Service error", "service": "svc-unknown-type-1", "environment": "prod", "severity": "Low", "status": "Investigating", "opened_at": "2026-12-27T09:54:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-UNKT-01B", "title": "Service B errors", "summary_text": "Service error", "service": "svc-unknown-type-2", "environment": "prod", "severity": "Low", "status": "Investigating", "opened_at": "2026-12-27T09:54:30Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-DELAYED-01", "family": "delayed_out_of_order", "expected_related": true, "allow_abstain": true,
+    "current": {"id": "V2-DEL-01A", "title": "Inventory database connection pool exhaustion", "summary_text": "PgBouncer max_client_conn saturated", "service": "inventory-db", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:40:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-DEL-01B", "title": "Cart service connection timeout", "summary_text": "Connection timeout reaching inventory-db", "service": "cart-svc", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:30:00Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-AUTH-NEG-01", "family": "authorization_boundary", "expected_related": false, "allow_abstain": true,
+    "current": {"id": "V2-AUTH-01A", "title": "Database connection pool exhaustion", "summary_text": "Pool saturated", "service": "tenant-b-db", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:00:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-AUTH-01B", "title": "Tenant B service timeout", "summary_text": "Connection timeout", "service": "tenant-b-svc", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:01:00Z", "scope_id": "tenant-b"}
+  },
+  {
+    "case_id": "V2-GENERIC-NEG-01", "family": "generic_symptom_false_positive", "expected_related": false,
+    "current": {"id": "V2-GEN-01A", "title": "Service error timeout", "summary_text": "Generic timeout error detected", "service": "reports-svc", "environment": "prod", "severity": "Low", "status": "Investigating", "opened_at": "2026-12-27T09:48:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-GEN-01B", "title": "Service error timeout", "summary_text": "Generic error spike detected", "service": "pricing-svc", "environment": "prod", "severity": "Low", "status": "Investigating", "opened_at": "2026-12-27T09:48:20Z", "scope_id": "default"}
+  },
+  {
+    "case_id": "V2-MULTIHOP-01", "family": "multi_hop_dependency", "expected_related": true, "allow_abstain": true,
+    "expected_direction": "CANDIDATE_TO_CURRENT",
+    "current": {"id": "V2-MH-01A", "title": "Edge gateway HTTP 502 Bad Gateway", "summary_text": "Upstream gateway errors returning HTTP 502", "service": "edge-gw", "environment": "prod", "severity": "High", "status": "Investigating", "opened_at": "2026-12-27T09:03:00Z", "scope_id": "default"},
+    "candidate": {"id": "V2-MH-01B", "title": "Inventory database connection pool exhaustion", "summary_text": "Database pool saturated rejecting connections", "service": "inventory-db", "environment": "prod", "severity": "Critical", "status": "Investigating", "opened_at": "2026-12-27T09:00:00Z", "scope_id": "default"}
+  }
+]

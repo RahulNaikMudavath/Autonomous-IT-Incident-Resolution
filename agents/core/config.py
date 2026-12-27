@@ -33,6 +33,30 @@ class AgentFoundationConfig(BaseModel):
     triage_deduplication_min_evidence_coverage: float = Field(default=0.70, gt=0.0, le=1.0)
     triage_deduplication_high_confidence: float = Field(default=0.85, gt=0.0, le=1.0)
     triage_deduplication_max_candidates: int = Field(default=100, ge=1, le=1000)
+    triage_correlation_enabled: bool = True
+    triage_correlation_policy_version: str = Field(default="1.1.0", min_length=1, max_length=32)
+    triage_correlation_strong_window_minutes: int = Field(default=5, ge=1, le=10080)
+    triage_correlation_window_minutes: int = Field(default=30, ge=1, le=10080)
+    triage_correlation_extended_window_minutes: int = Field(default=120, ge=1, le=10080)
+    triage_correlation_active_window_minutes: int = Field(default=1440, ge=1, le=43200)
+    triage_correlation_clock_skew_seconds: int = Field(default=120, ge=0, le=3600)
+    triage_correlation_strong_threshold: float = Field(default=0.80, gt=0.0, le=1.0)
+    triage_correlation_possible_threshold: float = Field(default=0.60, gt=0.0, le=1.0)
+    triage_correlation_min_evidence_coverage: float = Field(default=0.60, gt=0.0, le=1.0)
+    triage_correlation_high_confidence: float = Field(default=0.85, gt=0.0, le=1.0)
+    triage_correlation_medium_confidence: float = Field(default=0.65, gt=0.0, le=1.0)
+    triage_correlation_max_candidates: int = Field(default=200, ge=1, le=2000)
+    triage_correlation_max_graph_depth: int = Field(default=3, ge=1, le=10)
+    triage_correlation_max_visited_nodes: int = Field(default=500, ge=1, le=5000)
+    triage_correlation_max_group_size: int = Field(default=50, ge=2, le=500)
+    triage_correlation_max_group_depth: int = Field(default=3, ge=1, le=10)
+    triage_correlation_temporal_decay_minutes: float = Field(default=15.0, gt=0.0, le=10080.0)
+    triage_correlation_min_dependency_reliability: float = Field(default=0.60, gt=0.0, le=1.0)
+    triage_correlation_min_topology_reliability: float = Field(default=0.60, gt=0.0, le=1.0)
+    triage_correlation_max_verification_age_days: int = Field(default=30, ge=1, le=3650)
+    triage_correlation_classification_cache_size: int = Field(default=2048, ge=0, le=50000)
+    triage_correlation_classification_cache_ttl_seconds: int = Field(default=300, ge=1, le=86400)
+    triage_correlation_diagnostics_enabled: bool = False
 
     @model_validator(mode="after")
     def _validate_classification_thresholds(self) -> "AgentFoundationConfig":
@@ -51,6 +75,23 @@ class AgentFoundationConfig(BaseModel):
         if self.triage_deduplication_active_window_minutes < self.triage_deduplication_window_minutes:
             raise ValueError(
                 "triage_deduplication_active_window_minutes must be >= triage_deduplication_window_minutes."
+            )
+        if self.triage_correlation_possible_threshold > self.triage_correlation_strong_threshold:
+            raise ValueError(
+                "triage_correlation_possible_threshold must be <= triage_correlation_strong_threshold."
+            )
+        if self.triage_correlation_medium_confidence > self.triage_correlation_high_confidence:
+            raise ValueError(
+                "triage_correlation_medium_confidence must be <= triage_correlation_high_confidence."
+            )
+        if not (
+            self.triage_correlation_strong_window_minutes
+            <= self.triage_correlation_window_minutes
+            <= self.triage_correlation_extended_window_minutes
+            <= self.triage_correlation_active_window_minutes
+        ):
+            raise ValueError(
+                "correlation windows must satisfy strong <= standard <= extended <= active."
             )
         return self
 
@@ -90,6 +131,30 @@ class AgentFoundationConfig(BaseModel):
             "triage_deduplication_min_evidence_coverage": self.triage_deduplication_min_evidence_coverage,
             "triage_deduplication_high_confidence": self.triage_deduplication_high_confidence,
             "triage_deduplication_max_candidates": self.triage_deduplication_max_candidates,
+            "triage_correlation_enabled": self.triage_correlation_enabled,
+            "triage_correlation_policy_version": self.triage_correlation_policy_version,
+            "triage_correlation_strong_window_minutes": self.triage_correlation_strong_window_minutes,
+            "triage_correlation_window_minutes": self.triage_correlation_window_minutes,
+            "triage_correlation_extended_window_minutes": self.triage_correlation_extended_window_minutes,
+            "triage_correlation_active_window_minutes": self.triage_correlation_active_window_minutes,
+            "triage_correlation_clock_skew_seconds": self.triage_correlation_clock_skew_seconds,
+            "triage_correlation_strong_threshold": self.triage_correlation_strong_threshold,
+            "triage_correlation_possible_threshold": self.triage_correlation_possible_threshold,
+            "triage_correlation_min_evidence_coverage": self.triage_correlation_min_evidence_coverage,
+            "triage_correlation_high_confidence": self.triage_correlation_high_confidence,
+            "triage_correlation_medium_confidence": self.triage_correlation_medium_confidence,
+            "triage_correlation_max_candidates": self.triage_correlation_max_candidates,
+            "triage_correlation_max_graph_depth": self.triage_correlation_max_graph_depth,
+            "triage_correlation_max_visited_nodes": self.triage_correlation_max_visited_nodes,
+            "triage_correlation_max_group_size": self.triage_correlation_max_group_size,
+            "triage_correlation_max_group_depth": self.triage_correlation_max_group_depth,
+            "triage_correlation_temporal_decay_minutes": self.triage_correlation_temporal_decay_minutes,
+            "triage_correlation_min_dependency_reliability": self.triage_correlation_min_dependency_reliability,
+            "triage_correlation_min_topology_reliability": self.triage_correlation_min_topology_reliability,
+            "triage_correlation_max_verification_age_days": self.triage_correlation_max_verification_age_days,
+            "triage_correlation_classification_cache_size": self.triage_correlation_classification_cache_size,
+            "triage_correlation_classification_cache_ttl_seconds": self.triage_correlation_classification_cache_ttl_seconds,
+            "triage_correlation_diagnostics_enabled": self.triage_correlation_diagnostics_enabled,
         }
 
 
@@ -123,4 +188,28 @@ def load_agent_config() -> AgentFoundationConfig:
         triage_deduplication_min_evidence_coverage=float(settings.triage_deduplication_min_evidence_coverage),
         triage_deduplication_high_confidence=float(settings.triage_deduplication_high_confidence),
         triage_deduplication_max_candidates=int(settings.triage_deduplication_max_candidates),
+        triage_correlation_enabled=bool(settings.triage_correlation_enabled),
+        triage_correlation_policy_version=str(settings.triage_correlation_policy_version),
+        triage_correlation_strong_window_minutes=int(settings.triage_correlation_strong_window_minutes),
+        triage_correlation_window_minutes=int(settings.triage_correlation_window_minutes),
+        triage_correlation_extended_window_minutes=int(settings.triage_correlation_extended_window_minutes),
+        triage_correlation_active_window_minutes=int(settings.triage_correlation_active_window_minutes),
+        triage_correlation_clock_skew_seconds=int(settings.triage_correlation_clock_skew_seconds),
+        triage_correlation_strong_threshold=float(settings.triage_correlation_strong_threshold),
+        triage_correlation_possible_threshold=float(settings.triage_correlation_possible_threshold),
+        triage_correlation_min_evidence_coverage=float(settings.triage_correlation_min_evidence_coverage),
+        triage_correlation_high_confidence=float(settings.triage_correlation_high_confidence),
+        triage_correlation_medium_confidence=float(settings.triage_correlation_medium_confidence),
+        triage_correlation_max_candidates=int(settings.triage_correlation_max_candidates),
+        triage_correlation_max_graph_depth=int(settings.triage_correlation_max_graph_depth),
+        triage_correlation_max_visited_nodes=int(settings.triage_correlation_max_visited_nodes),
+        triage_correlation_max_group_size=int(settings.triage_correlation_max_group_size),
+        triage_correlation_max_group_depth=int(settings.triage_correlation_max_group_depth),
+        triage_correlation_temporal_decay_minutes=float(settings.triage_correlation_temporal_decay_minutes),
+        triage_correlation_min_dependency_reliability=float(settings.triage_correlation_min_dependency_reliability),
+        triage_correlation_min_topology_reliability=float(settings.triage_correlation_min_topology_reliability),
+        triage_correlation_max_verification_age_days=int(settings.triage_correlation_max_verification_age_days),
+        triage_correlation_classification_cache_size=int(settings.triage_correlation_classification_cache_size),
+        triage_correlation_classification_cache_ttl_seconds=int(settings.triage_correlation_classification_cache_ttl_seconds),
+        triage_correlation_diagnostics_enabled=bool(settings.triage_correlation_diagnostics_enabled),
     )

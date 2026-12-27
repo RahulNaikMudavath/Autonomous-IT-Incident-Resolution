@@ -806,6 +806,8 @@ def build_default_rules() -> list[ClassificationRule]:
             standalone_capable=False,
             any_conditions=(
                 MatchCondition(kind="phrase", value="container restart", specificity=M),
+                MatchCondition(kind="phrase", value="container restarted", specificity=M),
+                MatchCondition(kind="phrase", value="pod restart loop", specificity=M),
                 MatchCondition(kind="phrase", value="repeated container restarts", specificity=M),
             ),
             exclusion_conditions=(

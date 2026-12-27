@@ -1,0 +1,209 @@
+{
+  "dependencies": [
+    {
+      "source_service_id": "frontend-web",
+      "target_service_id": "api-gateway",
+      "dependency_type": "http_api",
+      "criticality": "critical",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_service_id": "api-gateway",
+      "target_service_id": "order-service",
+      "dependency_type": "http_api",
+      "criticality": "critical",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_service_id": "order-service",
+      "target_service_id": "orders-db",
+      "dependency_type": "database",
+      "criticality": "critical",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_service_id": "auth-service",
+      "target_service_id": "coredns",
+      "dependency_type": "dns",
+      "criticality": "critical",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_service_id": "billing-worker",
+      "target_service_id": "kafka-broker",
+      "dependency_type": "messaging",
+      "criticality": "high",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_service_id": "orders-db",
+      "target_service_id": "storage-vol-01",
+      "dependency_type": "storage",
+      "criticality": "critical",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_service_id": "checkout-svc",
+      "target_service_id": "cache-cluster",
+      "dependency_type": "cache",
+      "criticality": "high",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 0.95,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_service_id": "stale-client",
+      "target_service_id": "stale-backend",
+      "dependency_type": "http_api",
+      "criticality": "medium",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 0.9,
+      "evidence_source": "legacy_cmdb",
+      "last_verified_at": "2025-01-01T00:00:00Z"
+    },
+    {
+      "source_service_id": "cycle-a",
+      "target_service_id": "cycle-b",
+      "dependency_type": "http_api",
+      "criticality": "medium",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 0.9,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_service_id": "cycle-b",
+      "target_service_id": "cycle-a",
+      "dependency_type": "http_api",
+      "criticality": "medium",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 0.9,
+      "evidence_source": "service_catalog",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    }
+  ],
+  "topology": [
+    {
+      "source_resource_id": "orders-db",
+      "target_resource_id": "orders-db",
+      "relationship_type": "self_ignored",
+      "scope_id": "default"
+    },
+    {
+      "source_resource_id": "order-service",
+      "target_resource_id": "orders-db",
+      "relationship_type": "uses_database",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "cmdb",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_resource_id": "api-gateway",
+      "target_resource_id": "order-service",
+      "relationship_type": "behind_load_balancer",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "cmdb",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_resource_id": "payment-pod",
+      "target_resource_id": "k8s-node-07",
+      "relationship_type": "runs_on",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "kube_api",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_resource_id": "auth-pod",
+      "target_resource_id": "k8s-node-07",
+      "relationship_type": "runs_on",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "kube_api",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_resource_id": "auth-service",
+      "target_resource_id": "coredns",
+      "relationship_type": "uses_dns",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "kube_api",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_resource_id": "billing-worker",
+      "target_resource_id": "kafka-broker",
+      "relationship_type": "uses_broker",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "cmdb",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    },
+    {
+      "source_resource_id": "orders-db",
+      "target_resource_id": "storage-vol-01",
+      "relationship_type": "uses_volume",
+      "scope_id": "default",
+      "environment": "prod",
+      "verification_status": "VERIFIED",
+      "reliability": 1.0,
+      "evidence_source": "cmdb",
+      "last_verified_at": "2026-12-26T00:00:00Z"
+    }
+  ]
+}

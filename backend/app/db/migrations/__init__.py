@@ -416,6 +416,93 @@ def _split_sql_statements(sql_text: str) -> list[str]:
     return statements
 
 
+def _migrate_correlation_topology_tables(conn: sqlite3.Connection) -> None:
+    """Create optional service_dependencies and infrastructure_relationships tables (v8)."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS service_dependencies (
+            id TEXT PRIMARY KEY,
+            scope_id TEXT NOT NULL DEFAULT 'default',
+            source_service_id TEXT NOT NULL,
+            target_service_id TEXT NOT NULL,
+            dependency_type TEXT NOT NULL DEFAULT 'http_api',
+            criticality TEXT NOT NULL DEFAULT 'medium' CHECK (criticality IN ('low', 'medium', 'high', 'critical')),
+            environment TEXT,
+            verification_status TEXT NOT NULL DEFAULT 'REPORTED' CHECK (verification_status IN ('VERIFIED', 'REPORTED', 'INFERRED', 'UNKNOWN')),
+            reliability REAL NOT NULL DEFAULT 0.8 CHECK (reliability >= 0.0 AND reliability <= 1.0),
+            evidence_source TEXT NOT NULL DEFAULT 'configuration',
+            valid_from TEXT,
+            valid_until TEXT,
+            last_verified_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (source_service_id != target_service_id),
+            UNIQUE(scope_id, source_service_id, target_service_id, dependency_type)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_svc_dep_scope_src ON service_dependencies(scope_id, source_service_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_svc_dep_scope_tgt ON service_dependencies(scope_id, target_service_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_svc_dep_env ON service_dependencies(scope_id, environment)")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS infrastructure_relationships (
+            id TEXT PRIMARY KEY,
+            scope_id TEXT NOT NULL DEFAULT 'default',
+            source_resource_id TEXT NOT NULL,
+            target_resource_id TEXT NOT NULL,
+            relationship_type TEXT NOT NULL,
+            environment TEXT,
+            verification_status TEXT NOT NULL DEFAULT 'REPORTED' CHECK (verification_status IN ('VERIFIED', 'REPORTED', 'INFERRED', 'UNKNOWN')),
+            reliability REAL NOT NULL DEFAULT 0.8 CHECK (reliability >= 0.0 AND reliability <= 1.0),
+            evidence_source TEXT NOT NULL DEFAULT 'topology',
+            last_verified_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (source_resource_id != target_resource_id),
+            UNIQUE(scope_id, source_resource_id, target_resource_id, relationship_type)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_infra_rel_scope_src ON infrastructure_relationships(scope_id, source_resource_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_infra_rel_scope_tgt ON infrastructure_relationships(scope_id, target_resource_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_infra_rel_type ON infrastructure_relationships(scope_id, relationship_type)")
+
+
+def rollback_correlation_topology_migration(conn: sqlite3.Connection) -> None:
+    """Rollback helper for migration v8 (non-production use only)."""
+    conn.execute("DROP INDEX IF EXISTS idx_infra_rel_type")
+    conn.execute("DROP INDEX IF EXISTS idx_infra_rel_scope_tgt")
+    conn.execute("DROP INDEX IF EXISTS idx_infra_rel_scope_src")
+    conn.execute("DROP TABLE IF EXISTS infrastructure_relationships")
+    conn.execute("DROP INDEX IF EXISTS idx_svc_dep_env")
+    conn.execute("DROP INDEX IF EXISTS idx_svc_dep_scope_tgt")
+    conn.execute("DROP INDEX IF EXISTS idx_svc_dep_scope_src")
+    conn.execute("DROP TABLE IF EXISTS service_dependencies")
+    conn.execute("DELETE FROM schema_migrations WHERE version = 8")
+
+
+def _migrate_correlation_query_indexes(conn: sqlite3.Connection) -> None:
+    """Add composite indexes for bounded, scope-safe correlation retrieval (v9)."""
+    if _table_exists(conn, "incidents"):
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_opened_at_id ON incidents(opened_at DESC, id ASC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_service_opened_at ON incidents(LOWER(service), opened_at DESC)")
+    if _table_exists(conn, "incident_fingerprints"):
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_scope_svc_ts ON incident_fingerprints(authorized_scope_id, LOWER(service_identity), occurrence_timestamp DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_scope_res_ts ON incident_fingerprints(authorized_scope_id, LOWER(resource_identity), occurrence_timestamp DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_scope_ts ON incident_fingerprints(authorized_scope_id, occurrence_timestamp DESC)")
+
+
+def rollback_correlation_indexes_migration(conn: sqlite3.Connection) -> None:
+    """Rollback helper for migration v9 (non-production use only)."""
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_scope_ts")
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_scope_res_ts")
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_scope_svc_ts")
+    conn.execute("DROP INDEX IF EXISTS idx_incidents_service_opened_at")
+    conn.execute("DROP INDEX IF EXISTS idx_incidents_opened_at_id")
+    conn.execute("DELETE FROM schema_migrations WHERE version = 9")
+
+
 def run_all_migrations(conn: sqlite3.Connection) -> None:
     """Apply all schema definitions and idempotent versioned migrations atomically."""
     if conn.in_transaction:
@@ -447,6 +534,8 @@ def run_all_migrations(conn: sqlite3.Connection) -> None:
             (5, "ingestion_idempotency_and_unique_fingerprint", _migrate_idempotency_constraints),
             (6, "agent_executions_foundation", _migrate_agent_executions_table),
             (7, "incident_fingerprints_deduplication", _migrate_incident_fingerprints_table),
+            (8, "correlation_topology_and_dependencies", _migrate_correlation_topology_tables),
+            (9, "correlation_query_indexes", _migrate_correlation_query_indexes),
         ]
         for version, migration_name, fn in migrations:
             if version not in applied:
