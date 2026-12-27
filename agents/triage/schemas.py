@@ -90,7 +90,7 @@ class NormalizedIncident(BaseModel):
 
 
 class TriageResultPayload(BaseModel):
-    """Standardized result payload for Step 1.5 (backward-compatible with 1.1–1.4)."""
+    """Standardized result payload for Step 1.6 (backward-compatible with 1.1–1.5)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -104,4 +104,5 @@ class TriageResultPayload(BaseModel):
     priority: str | None = None
     severity_priority_assessment: dict[str, Any] | None = None
     deduplication: dict[str, Any] | None = None
+    correlation: dict[str, Any] | None = None
     correlated_incident_ids: list[str] = Field(default_factory=list)

@@ -27,6 +27,34 @@ REQUIRED_DEDUPLICATION_SETTINGS: tuple[str, ...] = (
 )
 
 
+REQUIRED_CORRELATION_SETTINGS: tuple[str, ...] = (
+    "triage_correlation_enabled",
+    "triage_correlation_policy_version",
+    "triage_correlation_strong_window_minutes",
+    "triage_correlation_window_minutes",
+    "triage_correlation_extended_window_minutes",
+    "triage_correlation_active_window_minutes",
+    "triage_correlation_clock_skew_seconds",
+    "triage_correlation_strong_threshold",
+    "triage_correlation_possible_threshold",
+    "triage_correlation_min_evidence_coverage",
+    "triage_correlation_high_confidence",
+    "triage_correlation_medium_confidence",
+    "triage_correlation_max_candidates",
+    "triage_correlation_max_graph_depth",
+    "triage_correlation_max_visited_nodes",
+    "triage_correlation_max_group_size",
+    "triage_correlation_max_group_depth",
+    "triage_correlation_temporal_decay_minutes",
+    "triage_correlation_min_dependency_reliability",
+    "triage_correlation_min_topology_reliability",
+    "triage_correlation_max_verification_age_days",
+    "triage_correlation_classification_cache_size",
+    "triage_correlation_classification_cache_ttl_seconds",
+    "triage_correlation_diagnostics_enabled",
+)
+
+
 def _clear_agent_env(monkeypatch: pytest.MonkeyPatch) -> None:
     prefixes = ("AGENTS_", "AGENT_", "TRIAGE_")
     import os
@@ -52,6 +80,7 @@ def test_settings_declares_every_required_agent_configuration_field():
         "triage_assessment_min_evidence_coverage",
         "triage_assessment_policy_version",
         *REQUIRED_DEDUPLICATION_SETTINGS,
+        *REQUIRED_CORRELATION_SETTINGS,
     }
     missing = expected_settings_fields - set(Settings.model_fields.keys())
     assert not missing, f"Settings is missing required agent fields: {sorted(missing)}"
@@ -161,6 +190,7 @@ def test_agent_registration_and_env_example_parity():
     assert "incident_classification" in meta.capabilities
     assert "severity_assessment" in meta.capabilities
     assert "incident_deduplication" in meta.capabilities
+    assert "incident_correlation" in meta.capabilities
 
     env_example = Path(__file__).resolve().parents[1] / ".env.example"
     declared_env_keys = {
@@ -168,5 +198,5 @@ def test_agent_registration_and_env_example_parity():
         for line in env_example.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith("#") and "=" in line
     }
-    for field_name in REQUIRED_DEDUPLICATION_SETTINGS:
+    for field_name in (*REQUIRED_DEDUPLICATION_SETTINGS, *REQUIRED_CORRELATION_SETTINGS):
         assert field_name in declared_env_keys, f"{field_name} missing from .env.example"
