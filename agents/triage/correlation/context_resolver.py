@@ -70,6 +70,8 @@ def _extract_recovery_timestamp(incident: NormalizedIncident, db_row: dict[str, 
 
 def _collect_dedup_sets(
     dedup: DeduplicationResult | None,
+    *,
+    current_incident_id: str | None = None,
 ) -> tuple[frozenset[str], frozenset[str], str | None]:
     if dedup is None:
         return frozenset(), frozenset(), None
@@ -77,16 +79,21 @@ def _collect_dedup_sets(
     uncertain: set[str] = set()
     decision = dedup.decision.value
     if decision in ("EXACT_DUPLICATE", "NEAR_DUPLICATE"):
-        for match in dedup.matched_candidates:
-            if match.match_method.value in ("SOURCE_EVENT_ID", "EXACT_FINGERPRINT", "NEAR_DUPLICATE_SIMILARITY"):
-                if match.candidate_incident_id:
-                    confirmed.add(match.candidate_incident_id)
-        if dedup.canonical_incident_id and dedup.canonical_incident_id != dedup.current_incident_id:
+        for match in dedup.candidate_matches:
+            if match.match_method.value in (
+                "SOURCE_EVENT_REPLAY",
+                "OCCURRENCE_IDENTITY",
+                "EXACT_FINGERPRINT",
+                "WEIGHTED_SIMILARITY",
+            ):
+                if match.incident_id:
+                    confirmed.add(match.incident_id)
+        if dedup.canonical_incident_id and dedup.canonical_incident_id != current_incident_id:
             confirmed.add(dedup.canonical_incident_id)
     elif decision in ("POSSIBLE_DUPLICATE", "AMBIGUOUS"):
-        for match in dedup.matched_candidates:
-            if match.candidate_incident_id:
-                uncertain.add(match.candidate_incident_id)
+        for match in dedup.candidate_matches:
+            if match.incident_id:
+                uncertain.add(match.incident_id)
     canonical = dedup.canonical_incident_id if dedup.canonical_incident_id else None
     return frozenset(confirmed), frozenset(uncertain), canonical
 
@@ -198,7 +205,10 @@ class CorrelationContextResolver:
             classification=classification,
             assessment=assessment,
         )
-        confirmed_dups, uncertain_dups, canonical_id = _collect_dedup_sets(deduplication)
+        confirmed_dups, uncertain_dups, canonical_id = _collect_dedup_sets(
+            deduplication,
+            current_incident_id=normalized_incident.incident_id,
+        )
         # Never allow self in duplicate exclusion sets
         confirmed_dups = frozenset(i for i in confirmed_dups if i != normalized_incident.incident_id)
         uncertain_dups = frozenset(i for i in uncertain_dups if i != normalized_incident.incident_id)

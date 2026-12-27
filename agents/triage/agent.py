@@ -10,6 +10,8 @@ from agents.core.context import AgentExecutionContext
 from agents.core.contracts import AgentInput, AgentMetadata, AgentOutput
 from agents.core.enums import AgentType, ExecutionStatus
 from agents.core.exceptions import AgentInputValidationError
+from agents.triage.ai.schemas import AIConfigSnapshot, AIExecutionStatus
+from agents.triage.ai.service import AITriageService
 from agents.triage.assessment.engine import AssessmentEngine
 from agents.triage.assessment.enums import AssessmentBasis, AssessmentStatus
 from agents.triage.assessment.policy import AssessmentPolicy
@@ -81,6 +83,7 @@ class TriageCorrelationAgent(BaseAgent):
         assessment_engine: AssessmentEngine | None = None,
         deduplication_engine: DeduplicationEngine | None = None,
         correlation_engine: CorrelationEngine | None = None,
+        ai_triage_service: AITriageService | None = None,
     ) -> None:
         self.ingestion_service = (
             ingestion_service if ingestion_service is not None else IncidentIngestionService()
@@ -94,6 +97,9 @@ class TriageCorrelationAgent(BaseAgent):
         )
         self.correlation_engine = (
             correlation_engine if correlation_engine is not None else CorrelationEngine()
+        )
+        self.ai_triage_service = (
+            ai_triage_service if ai_triage_service is not None else AITriageService()
         )
 
     def get_metadata(self) -> AgentMetadata:
@@ -272,6 +278,22 @@ class TriageCorrelationAgent(BaseAgent):
             }
         )
 
+    def _ai_config_from_context(self, context: AgentExecutionContext) -> AIConfigSnapshot:
+        snap = context.config_snapshot or {}
+        if "triage_ai_enabled" not in snap:
+            return AIConfigSnapshot(enabled=False)
+        return AIConfigSnapshot(
+            enabled=bool(snap.get("triage_ai_enabled", False)),
+            provider=str(snap.get("triage_ai_provider", "gemini")),
+            model=str(snap.get("triage_ai_model", "")),
+            timeout_seconds=float(snap.get("triage_ai_timeout_seconds", 15.0)),
+            max_retries=int(snap.get("triage_ai_max_retries", 1)),
+            min_confidence=float(snap.get("triage_ai_min_confidence", 0.75)),
+            max_candidates=int(snap.get("triage_ai_max_candidates", 10)),
+            max_context_chars=int(snap.get("triage_ai_max_context_chars", 12000)),
+            fallback_enabled=bool(snap.get("triage_ai_fallback_enabled", True)),
+        )
+
     def _policy_from_context(self, context: AgentExecutionContext) -> ClassificationPolicy:
         snap = context.config_snapshot or {}
         if "triage_classification_enabled" not in snap:
@@ -368,6 +390,19 @@ class TriageCorrelationAgent(BaseAgent):
             assessed_at=started_at,
         )
 
+        # 15. Optional, fail-safe AI-assisted triage & correlation (Step 1.7).
+        # AI failures fall back gracefully and never break deterministic triage.
+        ai_config = self._ai_config_from_context(context)
+        ai_triage = self.ai_triage_service.analyze(
+            normalized=normalized,
+            classification=classification,
+            assessment=assessment,
+            correlation=correlation,
+            config=ai_config,
+        )
+
+        # Preserve deterministic related_incident_ids unchanged while exposing validated AI
+        # correlations separately inside ai_triage and hybrid_decision.
         top_severity = (
             None
             if assessment.assessment_status == AssessmentStatus.DISABLED
@@ -395,7 +430,12 @@ class TriageCorrelationAgent(BaseAgent):
             deduplication=deduplication.model_dump(mode="json"),
             correlation=correlation.model_dump(mode="json"),
             correlated_incident_ids=list(correlation.related_incident_ids),
+            ai_triage=ai_triage.model_dump(mode="json"),
         )
+
+        ai_warnings: list[str] = []
+        if ai_triage.ai_enabled and ai_triage.ai_status != AIExecutionStatus.COMPLETED and ai_triage.fallback_reason:
+            ai_warnings.append(f"AI-assisted triage fallback ({ai_triage.ai_status.value}): {ai_triage.fallback_reason}")
 
         warnings = [
             "Advanced triage capabilities are not implemented.",
@@ -404,6 +444,7 @@ class TriageCorrelationAgent(BaseAgent):
             *assessment.warnings,
             *deduplication.warnings,
             *correlation.warnings,
+            *ai_warnings,
         ]
 
         completed_at = datetime.now(timezone.utc)
