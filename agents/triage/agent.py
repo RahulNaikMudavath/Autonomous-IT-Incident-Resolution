@@ -1,4 +1,4 @@
-"""Agent 01 — Triage & Correlation Agent (Step 1.3: classification)."""
+"""Agent 01 — Triage & Correlation Agent (Step 1.4: severity & priority assessment)."""
 
 from datetime import datetime, timezone
 import time
@@ -10,6 +10,9 @@ from agents.core.context import AgentExecutionContext
 from agents.core.contracts import AgentInput, AgentMetadata, AgentOutput
 from agents.core.enums import AgentType, ExecutionStatus
 from agents.core.exceptions import AgentInputValidationError
+from agents.triage.assessment.engine import AssessmentEngine
+from agents.triage.assessment.enums import AssessmentBasis, AssessmentStatus
+from agents.triage.assessment.policy import AssessmentPolicy
 from agents.triage.classification.classifier import IncidentClassifier
 from agents.triage.classification.scorer import ClassificationPolicy
 from agents.triage.ingestion import IncidentIngestionService
@@ -18,20 +21,20 @@ from agents.triage.schemas import TriageInputPayload, TriageResultPayload
 
 
 class TriageCorrelationAgent(BaseAgent):
-    """Step 1.3 implementation for Agent 01.
+    """Step 1.4 implementation for Agent 01.
 
-    Validates, ingests, normalizes, and deterministically classifies incidents
-    with explainable evidence while keeping severity prediction, priority
-    calculation, deduplication, correlation, RCA, LLM calls, and remediation
-    unimplemented.
+    Validates, ingests, normalizes, classifies, and deterministically assesses
+    severity, impact, urgency, priority, and internal SLA projections without
+    mutating authoritative incident records. Deduplication, correlation, RCA,
+    LLM calls, and automated remediation remain unimplemented.
     """
 
     AGENT_ID = "triage_correlation"
     AGENT_NAME = "Triage & Correlation Agent"
-    AGENT_VERSION = "0.4.0"
+    AGENT_VERSION = "0.5.0"
     DESCRIPTION = (
-        "Validates, ingests, normalizes, and classifies incident inputs using "
-        "a deterministic, explainable rule-based engine."
+        "Validates, ingests, normalizes, classifies, and assesses incident "
+        "severity and priority using deterministic, explainable policies."
     )
     CAPABILITIES = (
         "input_validation",
@@ -42,6 +45,12 @@ class TriageCorrelationAgent(BaseAgent):
         "rule_based_classification",
         "explainable_classification",
         "confidence_scoring",
+        "severity_assessment",
+        "priority_assessment",
+        "impact_assessment",
+        "urgency_assessment",
+        "sla_evaluation",
+        "explainable_assessment",
     )
 
     def __init__(
@@ -49,11 +58,15 @@ class TriageCorrelationAgent(BaseAgent):
         *,
         ingestion_service: IncidentIngestionService | None = None,
         classifier: IncidentClassifier | None = None,
+        assessment_engine: AssessmentEngine | None = None,
     ) -> None:
         self.ingestion_service = (
             ingestion_service if ingestion_service is not None else IncidentIngestionService()
         )
         self.classifier = classifier if classifier is not None else IncidentClassifier()
+        self.assessment_engine = (
+            assessment_engine if assessment_engine is not None else AssessmentEngine()
+        )
 
     def get_metadata(self) -> AgentMetadata:
         return AgentMetadata(
@@ -67,6 +80,34 @@ class TriageCorrelationAgent(BaseAgent):
             input_schema_version="1.0",
             output_schema_version="1.0",
             foundation_stage=True,
+        )
+
+    def _assessment_policy_from_context(
+        self, context: AgentExecutionContext
+    ) -> AssessmentPolicy:
+        snap = context.config_snapshot or {}
+        if "triage_assessment_enabled" not in snap:
+            return self.assessment_engine.policy
+        base = self.assessment_engine.policy
+        return base.model_copy(
+            update={
+                "enabled": bool(snap.get("triage_assessment_enabled", True)),
+                "min_confidence": float(
+                    snap.get("triage_assessment_min_confidence", base.min_confidence)
+                ),
+                "high_confidence": float(
+                    snap.get("triage_assessment_high_confidence", base.high_confidence)
+                ),
+                "min_evidence_coverage": float(
+                    snap.get(
+                        "triage_assessment_min_evidence_coverage",
+                        base.min_evidence_coverage,
+                    )
+                ),
+                "policy_version": str(
+                    snap.get("triage_assessment_policy_version", base.policy_version)
+                ),
+            }
         )
 
     def _policy_from_context(self, context: AgentExecutionContext) -> ClassificationPolicy:
@@ -132,6 +173,27 @@ class TriageCorrelationAgent(BaseAgent):
         policy = self._policy_from_context(context)
         classification = self.classifier.classify(normalized, policy_override=policy)
 
+        # 12. Deterministic severity & priority assessment (never mutates DB incident).
+        assessment_policy = self._assessment_policy_from_context(context)
+        assessment = self.assessment_engine.assess(
+            normalized,
+            classification=classification,
+            policy_override=assessment_policy,
+            assessment_basis=AssessmentBasis.CURRENT_STATE,
+            assessed_at=started_at,
+        )
+
+        top_severity = (
+            None
+            if assessment.assessment_status == AssessmentStatus.DISABLED
+            else assessment.assessed_severity.value
+        )
+        top_priority = (
+            None
+            if assessment.assessment_status == AssessmentStatus.DISABLED
+            else assessment.priority.value
+        )
+
         normalization_status = (
             "partial" if normalized.normalization_warnings else "succeeded"
         )
@@ -142,8 +204,9 @@ class TriageCorrelationAgent(BaseAgent):
             normalization_warnings=list(normalized.normalization_warnings),
             triage_status="not_implemented",
             classification=classification.model_dump(mode="json"),
-            severity=None,
-            priority=None,
+            severity=top_severity,
+            priority=top_priority,
+            severity_priority_assessment=assessment.model_dump(mode="json"),
             correlated_incident_ids=[],
         )
 
@@ -151,6 +214,7 @@ class TriageCorrelationAgent(BaseAgent):
             "Advanced triage capabilities are not implemented.",
             *normalized.normalization_warnings,
             *classification.warnings,
+            *assessment.warnings,
         ]
 
         completed_at = datetime.now(timezone.utc)
