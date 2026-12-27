@@ -221,8 +221,13 @@ class IncidentClassifier:
             ):
                 category = IncidentCategory.UNKNOWN
                 subcategory = IncidentSubcategory.AMBIGUOUS_CLASSIFICATION
+                margin_desc = (
+                    f"is below minimum margin {policy.min_margin:.2f}"
+                    if margin < policy.min_margin
+                    else f"is at or below minimum margin {policy.min_margin:.2f} between high-confidence candidates"
+                )
                 warnings.append(
-                    f"Score margin {margin:.2f} between {top.category.value}/{top.subcategory.value} ({top.score:.2f}) and {runner_up.category.value}/{runner_up.subcategory.value} ({runner_up.score:.2f}) is below minimum margin {policy.min_margin:.2f}."
+                    f"Score margin {margin:.2f} between {top.category.value}/{top.subcategory.value} ({top.score:.2f}) and {runner_up.category.value}/{runner_up.subcategory.value} ({runner_up.score:.2f}) {margin_desc}."
                 )
                 combined_rules = sorted(
                     set(top.supporting_rule_ids) | set(runner_up.supporting_rule_ids)

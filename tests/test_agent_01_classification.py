@@ -327,10 +327,11 @@ def test_api_classifies_all_12_demo_incidents_and_preserves_records(client: Test
         assert len(clf_out["evidence"]) >= 1
         assert clf_out["explanation"]
 
-        # Advanced fields remain unimplemented
+        # Step 1.4 populates independent assessment; correlation remains unimplemented
         assert data["output"]["confidence"] is None
-        assert data["output"]["result"]["severity"] is None
-        assert data["output"]["result"]["priority"] is None
+        assert data["output"]["result"]["severity_priority_assessment"]["schema_version"] == "1.0"
+        assert data["output"]["result"]["severity"] in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN")
+        assert data["output"]["result"]["priority"] in ("P1", "P2", "P3", "P4", "P5", "UNKNOWN")
         assert data["output"]["result"]["correlated_incident_ids"] == []
 
         # Incident record unchanged
@@ -705,3 +706,211 @@ def test_step_1_3_2_quantitative_remediation_hypothetical_and_dev_dataset():
         r = clf.classify(inc)
         assert r.category.value == row["expected_category"], (row["id"], r)
         assert r.classification_status == row["expected_status"], (row["id"], r)
+
+
+def test_healthy_quantities_suppress_neutral_metric_phrases():
+    clf = IncidentClassifier()
+
+    healthy_cases = [
+        ("Packet loss at 0.1% on backbone", []),
+        ("Packet loss 0%", []),
+        ("Replication lag 100ms on db-replica", []),
+        ("GC pause 12ms on catalog-api", []),
+        ("Certificate expiring in 90 days", []),
+        ("Consumer lag=12 msgs on billing-events", []),
+        ("Kafka consumer lag is 200 msgs", []),
+    ]
+    for title, logs in healthy_cases:
+        res = clf.classify(_make_incident(title=title, description="", logs=logs))
+        assert res.classification_status == "UNKNOWN", (title, res)
+
+    unhealthy_and_no_qty_cases = [
+        ("Packet loss at 4.2% on backbone", [], IncidentCategory.NETWORK, IncidentSubcategory.PACKET_LOSS),
+        ("Packet loss on backbone", [], IncidentCategory.NETWORK, IncidentSubcategory.PACKET_LOSS),
+        ("Replication lag > 12s on cache-02", [], IncidentCategory.DATABASE, IncidentSubcategory.REPLICATION_LAG),
+        ("Replication lag on db-replica", [], IncidentCategory.DATABASE, IncidentSubcategory.REPLICATION_LAG),
+        ("GC pause 1.84s on catalog-api", [], IncidentCategory.APPLICATION, IncidentSubcategory.HIGH_GC_LATENCY),
+        ("GC pause on catalog-api", [], IncidentCategory.APPLICATION, IncidentSubcategory.HIGH_GC_LATENCY),
+        ("SSL certificate expiring in 5 days", [], IncidentCategory.SECURITY, IncidentSubcategory.CERTIFICATE_EXPIRATION),
+        ("Certificate expiring on gateway", [], IncidentCategory.SECURITY, IncidentSubcategory.CERTIFICATE_EXPIRATION),
+        ("Kafka consumer lag=48,200 msgs", [], IncidentCategory.MESSAGING, IncidentSubcategory.CONSUMER_LAG),
+        ("Kafka consumer lag on billing-events", [], IncidentCategory.MESSAGING, IncidentSubcategory.CONSUMER_LAG),
+        # Healthy observation in another field must not mask an unhealthy title
+        ("Packet loss at 5% on core", ["Packet loss at 0.1% on backup"], IncidentCategory.NETWORK, IncidentSubcategory.PACKET_LOSS),
+    ]
+    for title, logs, exp_cat, exp_sub in unhealthy_and_no_qty_cases:
+        res = clf.classify(_make_incident(title=title, description="", logs=logs))
+        assert res.classification_status == "CLASSIFIED", (title, res)
+        assert res.category == exp_cat, (title, res)
+        assert res.subcategory == exp_sub, (title, res)
+
+
+def test_replication_lag_metric_units_are_equivalent():
+    clf = IncidentClassifier()
+    for healthy in ("5 ms", "500 ms", "1000 ms", "0.5 s", "1.0 s"):
+        res = clf.classify(
+            _make_incident(
+                title="DB telemetry check",
+                description="",
+                metrics=[{"name": "Replication Lag", "value": healthy}],
+            )
+        )
+        assert res.classification_status == "UNKNOWN", (healthy, res)
+
+    for elevated in ("1500 ms", "1.5 s"):
+        res = clf.classify(
+            _make_incident(
+                title="DB telemetry check",
+                description="",
+                metrics=[{"name": "Replication Lag", "value": elevated}],
+            )
+        )
+        assert res.classification_status == "CLASSIFIED", (elevated, res)
+        assert res.category == IncidentCategory.DATABASE
+        assert res.subcategory == IncidentSubcategory.REPLICATION_LAG
+
+
+def test_consumer_lag_requires_context_or_msg_unit_and_excludes_durations():
+    for text, expected in (
+        ("Kafka consumer lag is 1500 msgs", 1500.0),
+        ("billing-events partition-07 lag=48,200 msgs", 48200.0),
+        ("Consumer lag=12 msgs on billing-events", 12.0),
+        ("Message lag is 2.5k", 2500.0),
+        ("Consumer lag is 5000", 5000.0),
+    ):
+        feats = extract_features(_make_incident(title=text, description=""))
+        consumer_q = [q for q in feats.text_quantities if q.kind == "consumer_lag_msgs"]
+        assert len(consumer_q) == 1, (text, consumer_q)
+        assert consumer_q[0].value == expected, (text, consumer_q)
+
+    for text in (
+        "Replication lag is 1500 ms",
+        "Replica lag=12s",
+        "lag=1500 ms",
+        "lag=1500",
+        "Consumer lag is 1500 ms",
+        "Consumer lag=12 seconds",
+        "Consumer lag is 5 min",
+    ):
+        feats = extract_features(_make_incident(title=text, description=""))
+        consumer_q = [q for q in feats.text_quantities if q.kind == "consumer_lag_msgs"]
+        assert consumer_q == [], (text, consumer_q)
+
+    rep_feats = extract_features(_make_incident(title="Replication lag is 1500 ms", description=""))
+    assert [q.kind for q in rep_feats.text_quantities] == ["replication_lag_s"]
+    assert rep_feats.text_quantities[0].value == 1.5
+
+
+def test_healthy_quantity_helper_respects_condition_field_restrictions():
+    from agents.triage.classification.scorer import (
+        EvidenceWeights,
+        _healthy_quantity_fields_for_rule,
+        evaluate_rule,
+    )
+
+    rule = ClassificationRule(
+        rule_id="TEST_QTY_SCOPE_001",
+        rule_name="Scoped quantitative rule",
+        category=IncidentCategory.NETWORK,
+        subcategory=IncidentSubcategory.PACKET_LOSS,
+        description="Checks packet loss phrase across fields but quantity only in title",
+        applicable_fields=("title", "description"),
+        any_conditions=(
+            MatchCondition(kind="phrase", value="packet loss"),
+            MatchCondition(
+                kind="quantitative_text",
+                value="packet_loss_pct",
+                operator="gte",
+                threshold=1.0,
+                fields=("title",),
+            ),
+        ),
+        explanation_template="Packet loss matched.",
+    )
+    feats = extract_features(
+        _make_incident(
+            title="Packet loss at 0.1% on edge",
+            description="Packet loss at 0.2% on backup",
+        )
+    )
+    healthy = _healthy_quantity_fields_for_rule(rule, feats)
+    assert "title" in healthy
+    assert "description" not in healthy
+
+    hits = evaluate_rule(rule, feats, EvidenceWeights())
+    assert {h.source_field for h in hits} == {"description"}
+
+
+def test_healthy_quantity_suppresses_only_overlapping_measurement():
+    clf = IncidentClassifier()
+
+    for title in (
+        "Certificate expired on api; backup certificate expires in 90 days",
+        "Certificate expired on api, backup certificate expires in 90 days",
+        "Backup certificate expiring in 90 days; primary certificate expiring soon",
+    ):
+        res = clf.classify(_make_incident(title=title, description=""))
+        assert res.classification_status == "CLASSIFIED", (title, res)
+        assert res.category == IncidentCategory.SECURITY, (title, res)
+        assert res.subcategory == IncidentSubcategory.CERTIFICATE_EXPIRATION, (title, res)
+
+    for title in (
+        "Certificate expiring in 90 days",
+        "SSL certificate expiring in 90 days",
+    ):
+        res = clf.classify(_make_incident(title=title, description=""))
+        assert res.classification_status == "UNKNOWN", (title, res)
+
+
+def test_metrics_field_marked_healthy_only_when_no_applicable_metric_is_unhealthy():
+    from agents.triage.classification.scorer import (
+        EvidenceWeights,
+        _healthy_quantity_fields_for_rule,
+        _healthy_quantity_spans_for_rule,
+        evaluate_rule,
+    )
+
+    rule = ClassificationRule(
+        rule_id="TEST_METRIC_SHARED_001",
+        rule_name="Shared metrics rule",
+        category=IncidentCategory.DATABASE,
+        subcategory=IncidentSubcategory.REPLICATION_LAG,
+        description="Checks replication lag phrase and threshold across metrics",
+        any_conditions=(
+            MatchCondition(kind="phrase", value="replication lag"),
+            MatchCondition(kind="metric_threshold", value="replication lag", operator="gt", threshold=1.0, metric_unit="s"),
+            MatchCondition(kind="metric_threshold", value="replication lag", operator="gt", threshold=1000.0, metric_unit="ms"),
+        ),
+        explanation_template="Replication lag matched.",
+    )
+
+    mixed_feats = extract_features(
+        _make_incident(
+            title="DB telemetry",
+            description="",
+            metrics=[
+                {"name": "Backup Replication Lag", "value": "100 ms"},
+                {"name": "Primary Replication Lag", "value": "12 s"},
+            ],
+        )
+    )
+    _, whole_mixed = _healthy_quantity_spans_for_rule(rule, mixed_feats)
+    assert "metrics" not in whole_mixed
+    assert "metrics" not in _healthy_quantity_fields_for_rule(rule, mixed_feats)
+    mixed_hits = evaluate_rule(rule, mixed_feats, EvidenceWeights())
+    assert any(h.source_field == "metrics" for h in mixed_hits), mixed_hits
+
+    all_healthy_feats = extract_features(
+        _make_incident(
+            title="DB telemetry",
+            description="",
+            metrics=[
+                {"name": "Backup Replication Lag", "value": "100 ms"},
+                {"name": "Primary Replication Lag", "value": "0.5 s"},
+            ],
+        )
+    )
+    _, whole_healthy = _healthy_quantity_spans_for_rule(rule, all_healthy_feats)
+    assert "metrics" in whole_healthy
+    assert "metrics" in _healthy_quantity_fields_for_rule(rule, all_healthy_feats)
+    assert evaluate_rule(rule, all_healthy_feats, EvidenceWeights()) == []

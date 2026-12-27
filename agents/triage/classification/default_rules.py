@@ -339,6 +339,7 @@ def build_default_rules() -> list[ClassificationRule]:
             standalone_capable=True,
             any_conditions=(
                 MatchCondition(kind="exact_alert_name", value="HighPacketLoss", specificity=D),
+                MatchCondition(kind="quantitative_text", value="packet_loss_pct", operator="gte", threshold=1.0, metric_unit="%", specificity=D),
                 MatchCondition(kind="phrase", value="packet loss", specificity=H),
                 MatchCondition(kind="metric_threshold", value="packet loss", operator="gte", threshold=1.0, metric_unit="%", specificity=M),
             ),
@@ -434,7 +435,7 @@ def build_default_rules() -> list[ClassificationRule]:
                 MatchCondition(kind="phrase", value="too many clients", specificity=H),
                 MatchCondition(
                     kind="regex",
-                    value=r"max_client_conn\s*=\s*\d+",
+                    value=r"max_client_conn\s{0,4}=\s{0,4}\d+",
                     weight_override=30.0,
                     signal_group="error_code:max_client_conn",
                     specificity=D,
@@ -464,7 +465,8 @@ def build_default_rules() -> list[ClassificationRule]:
                 MatchCondition(kind="phrase", value="replica lag", specificity=H),
                 MatchCondition(kind="keyword", value="redis-exporter", specificity=C),
                 MatchCondition(kind="keyword", value="redis", fields=("context", "labels_annotations"), specificity=C),
-                MatchCondition(kind="metric_threshold", value="replication lag", operator="gt", threshold=1.0, specificity=M),
+                MatchCondition(kind="metric_threshold", value="replication lag", operator="gt", threshold=1.0, metric_unit="s", specificity=M),
+                MatchCondition(kind="metric_threshold", value="replication lag", operator="gt", threshold=1000.0, metric_unit="ms", specificity=M),
             ),
             explanation_template="Replication lag signals matched.",
         ),
