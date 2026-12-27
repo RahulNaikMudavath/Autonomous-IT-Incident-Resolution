@@ -120,7 +120,7 @@ class Settings(BaseSettings):
     alertmanager_webhook_secret: str = ""
     webhook_secret: str = ""
 
-    # Shared Multi-Agent Foundation Configuration (Step 1.1–1.3)
+    # Shared Multi-Agent Foundation Configuration (Step 1.1–1.4)
     agents_enabled: bool = True
     triage_agent_enabled: bool = True
     agent_execution_timeout_seconds: float = 30.0
@@ -129,20 +129,31 @@ class Settings(BaseSettings):
     triage_classification_min_confidence: float = 0.60
     triage_classification_high_confidence: float = 0.80
     triage_classification_min_margin: float = 0.10
+    triage_assessment_enabled: bool = True
+    triage_assessment_min_confidence: float = 0.60
+    triage_assessment_high_confidence: float = 0.80
+    triage_assessment_min_evidence_coverage: float = 0.50
+    triage_assessment_policy_version: str = "1.0.0"
 
-    @field_validator("triage_classification_min_confidence", "triage_classification_high_confidence")
+    @field_validator(
+        "triage_classification_min_confidence",
+        "triage_classification_high_confidence",
+        "triage_assessment_min_confidence",
+        "triage_assessment_high_confidence",
+        "triage_assessment_min_evidence_coverage",
+    )
     @classmethod
     def _validate_classification_confidence(cls, value: float) -> float:
         num = float(value)
-        if num <= 0.0 or num > 1.0:
-            raise ValueError("classification confidence thresholds must be > 0.0 and <= 1.0")
+        if not (0.0 < num <= 1.0):
+            raise ValueError("confidence and coverage thresholds must be > 0.0 and <= 1.0")
         return num
 
     @field_validator("triage_classification_min_margin")
     @classmethod
     def _validate_classification_margin(cls, value: float) -> float:
         num = float(value)
-        if num < 0.0 or num > 1.0:
+        if not (0.0 <= num <= 1.0):
             raise ValueError("triage_classification_min_margin must be between 0.0 and 1.0")
         return num
 
