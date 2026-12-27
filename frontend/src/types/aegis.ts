@@ -399,3 +399,39 @@ export interface SandboxStatus {
   recent_logs: Array<{ line: string; tone?: string }>;
   updated_at: string;
 }
+
+export interface AgentAnalysisError {
+  code: string;
+  message: string;
+  failed_agent?: string;
+}
+
+export interface AgentExecutionSummary {
+  agent_id: string;
+  agent_name: string;
+  agent_version?: string | null;
+  execution_id?: string | null;
+  correlation_id?: string | null;
+  status?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  duration_ms?: number | null;
+  error_code?: string | null;
+  error_message?: string | null;
+  result?: Record<string, any> | null;
+  warnings?: string[];
+  output?: Record<string, any> | null;
+  sanitized?: boolean;
+}
+
+export interface TwoAgentAnalysisResponse {
+  incident_id: string;
+  correlation_id: string | null;
+  status: 'not_run' | 'completed' | 'partial_failure' | 'failed';
+  failed_stage: string | null;
+  analyzed_at: string | null;
+  retryable: boolean;
+  error: AgentAnalysisError | null;
+  agent_01: AgentExecutionSummary | null;
+  agent_02: AgentExecutionSummary | null;
+}
