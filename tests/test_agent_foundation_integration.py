@@ -121,12 +121,16 @@ def test_agent_listing_and_detail_endpoints(client: TestClient):
     assert detail.status_code == 200
     d = detail.json()
     assert d["agent_id"] == "triage_correlation"
-    assert d["version"] == "0.2.0"
+    assert d["version"] == "0.4.0"
     assert d["capabilities"] == [
         "input_validation",
         "execution_tracking",
         "incident_ingestion",
         "incident_normalization",
+        "incident_classification",
+        "rule_based_classification",
+        "explainable_classification",
+        "confidence_scoring",
     ]
     assert d["enabled"] is True
     assert d["foundation_stage"] is True
@@ -163,12 +167,13 @@ def test_authorized_execution_persists_and_preserves_incident(client: TestClient
     assert data["idempotent_replay"] is False
     out = data["output"]
     assert out["agent_id"] == "triage_correlation"
-    assert out["agent_version"] == "0.2.0"
+    assert out["agent_version"] == "0.4.0"
     assert out["confidence"] is None
     assert out["error"] is None
     assert out["result"]["input_validated"] is True
     assert out["result"]["triage_status"] == "not_implemented"
-    assert out["result"]["classification"] is None
+    assert out["result"]["classification"]["schema_version"] == "1.0"
+    assert out["result"]["classification"]["classification_status"] in ("CLASSIFIED", "UNKNOWN", "AMBIGUOUS")
     assert out["result"]["severity"] is None
     assert out["result"]["priority"] is None
     assert out["result"]["correlated_incident_ids"] == []

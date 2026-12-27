@@ -457,7 +457,9 @@ def test_api_step_1_2_end_to_end_persistence_rbac_and_immutability(client: TestC
     assert result["input_validated"] is True
     assert result["normalization_status"] == "partial"
     assert result["triage_status"] == "not_implemented"
-    assert result["classification"] is None
+    assert result["classification"]["schema_version"] == "1.0"
+    assert result["classification"]["taxonomy_version"] == "1.0.0"
+    assert result["classification"]["classification_status"] in ("CLASSIFIED", "UNKNOWN", "AMBIGUOUS")
     assert result["severity"] is None
     assert result["priority"] is None
     assert result["correlated_incident_ids"] == []

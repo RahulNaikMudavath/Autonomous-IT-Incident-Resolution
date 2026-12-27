@@ -1,0 +1,343 @@
+[
+  {
+    "id": "EVAL-01",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "COMPUTE",
+    "expected_subcategory": "HIGH_CPU",
+    "incident": {
+      "source": "alertmanager",
+      "alert_name": "HighCPUUtilization",
+      "title": "CPU saturation on worker pool",
+      "description": "Sustained CPU utilization above safe limit on compute nodes.",
+      "metrics": [{"name": "cpu_pct", "value": "95%"}],
+      "logs": ["node-exporter WARN cpu utilization at 95.4%"]
+    }
+  },
+  {
+    "id": "EVAL-02",
+    "slice": "unseen",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "COMPUTE",
+    "expected_subcategory": "OUT_OF_MEMORY",
+    "incident": {
+      "source": "manual",
+      "title": "Batch worker killed with OOMKilled",
+      "description": "Container terminated by kernel OOMKilled after exhausting cgroup RAM.",
+      "logs": ["kubelet WARN container exit code 137 OOMKilled"]
+    }
+  },
+  {
+    "id": "EVAL-03",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "COMPUTE",
+    "expected_subcategory": "NODE_MEMORY_PRESSURE",
+    "incident": {
+      "source": "webhook",
+      "alert_name": "KubeNodeMemoryPressure",
+      "title": "Node memory pressure reported on worker-07",
+      "description": "Kubernetes node condition MemoryPressure=True.",
+      "metrics": [{"name": "node memory", "value": "93%"}]
+    }
+  },
+  {
+    "id": "EVAL-04",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "STORAGE",
+    "expected_subcategory": "DISK_SPACE_EXHAUSTION",
+    "incident": {
+      "source": "alertmanager",
+      "alert_name": "DiskSpaceExhausted",
+      "title": "No space left on device on archive mount",
+      "description": "Disk full error prevented log writes.",
+      "metrics": [{"name": "disk usage", "value": "98%"}],
+      "logs": ["write failed: no space left on device"]
+    }
+  },
+  {
+    "id": "EVAL-05",
+    "slice": "unseen",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "STORAGE",
+    "expected_subcategory": "INODE_EXHAUSTION",
+    "incident": {
+      "source": "manual",
+      "title": "Out of inodes on shared spool volume",
+      "description": "Inode exhaustion blocks creating temp files even though bytes remain.",
+      "metrics": [{"name": "inode usage", "value": "99%"}]
+    }
+  },
+  {
+    "id": "EVAL-06",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "NETWORK",
+    "expected_subcategory": "DNS_FAILURE",
+    "incident": {
+      "source": "manual",
+      "title": "DNS timeout resolving internal endpoints",
+      "description": "Applications hit name resolution failure with NXDOMAIN responses.",
+      "logs": ["coredns ERROR upstream UDP timeout"]
+    }
+  },
+  {
+    "id": "EVAL-07",
+    "slice": "unseen",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "NETWORK",
+    "expected_subcategory": "PACKET_LOSS",
+    "incident": {
+      "source": "alertmanager",
+      "alert_name": "HighPacketLoss",
+      "title": "Elevated packet loss across backbone link",
+      "description": "Inter-AZ monitoring observed sustained packet loss.",
+      "metrics": [{"name": "packet loss", "value": "4.2%"}]
+    }
+  },
+  {
+    "id": "EVAL-08",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "DATABASE",
+    "expected_subcategory": "CONNECTION_POOL_EXHAUSTION",
+    "incident": {
+      "source": "manual",
+      "title": "Connection pool exhaustion on billing-db",
+      "description": "PgBouncer reports too many clients connecting.",
+      "logs": ["pgbouncer ERROR no more connections allowed (max_client_conn=400)"]
+    }
+  },
+  {
+    "id": "EVAL-09",
+    "slice": "unseen",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "DATABASE",
+    "expected_subcategory": "DEADLOCK",
+    "incident": {
+      "source": "manual",
+      "title": "Deadlock detected in order checkout transactions",
+      "description": "Database deadlock aborted concurrent updates across ledger rows.",
+      "logs": ["postgres ERROR deadlock detected on table orders"]
+    }
+  },
+  {
+    "id": "EVAL-10",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "APPLICATION",
+    "expected_subcategory": "HTTP_5XX_ERROR",
+    "incident": {
+      "source": "webhook",
+      "title": "HTTP 502 Bad Gateway spike on public API",
+      "description": "Edge gateway returning 502 Bad Gateway responses at elevated rate.",
+      "logs": ["nginx ERROR 502 Bad Gateway upstream failed"]
+    }
+  },
+  {
+    "id": "EVAL-11",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "APPLICATION",
+    "expected_subcategory": "HIGH_GC_LATENCY",
+    "incident": {
+      "source": "manual",
+      "title": "Garbage collection pause spikes in search-svc",
+      "description": "Repeated full GC pause stalls request threads.",
+      "metrics": [{"name": "gc pause", "value": "1.6 s"}]
+    }
+  },
+  {
+    "id": "EVAL-12",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "CONTAINER_ORCHESTRATION",
+    "expected_subcategory": "POD_CRASH_LOOP",
+    "incident": {
+      "source": "alertmanager",
+      "alert_name": "KubePodCrashLooping",
+      "title": "Worker pod entering CrashLoopBackOff",
+      "description": "Repeatedly restarting failed container in production namespace.",
+      "logs": ["kubelet WARN Back-off restarting failed container"]
+    }
+  },
+  {
+    "id": "EVAL-13",
+    "slice": "unseen",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "CONTAINER_ORCHESTRATION",
+    "expected_subcategory": "IMAGE_PULL_FAILURE",
+    "incident": {
+      "source": "manual",
+      "title": "ImagePullBackOff deploying reporting worker",
+      "description": "Container runtime failed to pull image due to ErrImagePull.",
+      "logs": ["kubelet ERROR ErrImagePull failed to pull image registry.internal/rep:2.1"]
+    }
+  },
+  {
+    "id": "EVAL-14",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "SECURITY",
+    "expected_subcategory": "CERTIFICATE_EXPIRATION",
+    "incident": {
+      "source": "alertmanager",
+      "alert_name": "TLSCertificateExpiring",
+      "title": "TLS certificate expiring on external ingress",
+      "description": "Leaf cert nearing expiry window.",
+      "metrics": [{"name": "days to expiry", "value": "4d"}]
+    }
+  },
+  {
+    "id": "EVAL-15",
+    "slice": "unseen",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "SECURITY",
+    "expected_subcategory": "SUSPICIOUS_LOGIN",
+    "incident": {
+      "source": "webhook",
+      "title": "Suspicious login spike flagged as credential stuffing",
+      "description": "Multiple anomalous login attempts from distributed IPs.",
+      "logs": ["siem WARN brute force pattern detected on /api/auth/login"]
+    }
+  },
+  {
+    "id": "EVAL-16",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "MESSAGING",
+    "expected_subcategory": "CONSUMER_LAG",
+    "incident": {
+      "source": "alertmanager",
+      "alert_name": "KafkaConsumerLagHigh",
+      "title": "Consumer lag rising on audit-stream topic",
+      "description": "Downstream workers falling behind on message partitions.",
+      "metrics": [{"name": "consumer lag", "value": "35k"}]
+    }
+  },
+  {
+    "id": "EVAL-17",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "CONFIGURATION",
+    "expected_subcategory": "CONFIGURATION_DRIFT",
+    "incident": {
+      "source": "manual",
+      "title": "Configuration drift detected on edge proxies",
+      "description": "Config drift audit flagged divergence from baseline drift policy.",
+      "logs": ["config-watch WARN baseline drift detected on proxy-04"]
+    }
+  },
+  {
+    "id": "EVAL-18",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "DEPLOYMENT",
+    "expected_subcategory": "DEPLOYMENT_FAILURE",
+    "incident": {
+      "source": "webhook",
+      "title": "Deployment failure on frontend service",
+      "description": "CI/CD pipeline reported deployment failed during release step.",
+      "logs": ["deployer ERROR deploy failed for release v5.1"]
+    }
+  },
+  {
+    "id": "EVAL-19",
+    "slice": "clear",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "INFRASTRUCTURE",
+    "expected_subcategory": "HOST_UNAVAILABLE",
+    "incident": {
+      "source": "alertmanager",
+      "alert_name": "HostDown",
+      "title": "Host unavailable in us-east rack 4",
+      "description": "Server unreachable over management and data networks.",
+      "logs": ["node-exporter ERROR host down"]
+    }
+  },
+  {
+    "id": "EVAL-20",
+    "slice": "unknown",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "UNRECOGNIZED_INCIDENT",
+    "incident": {
+      "source": "manual",
+      "title": "Quarterly billing CSV formatting quirk",
+      "description": "Finance requested a column header renamed in the monthly export."
+    }
+  },
+  {
+    "id": "EVAL-21",
+    "slice": "negated",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "INSUFFICIENT_EVIDENCE",
+    "incident": {
+      "source": "manual",
+      "title": "No memory leak detected after diagnostic check",
+      "description": "Verification confirmed not a high cpu issue and no packet loss observed."
+    }
+  },
+  {
+    "id": "EVAL-22",
+    "slice": "missing_info",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "INSUFFICIENT_EVIDENCE",
+    "incident": {
+      "source": "manual",
+      "title": "Alert",
+      "description": ""
+    }
+  },
+  {
+    "id": "EVAL-23",
+    "slice": "ambiguous",
+    "expected_status": "AMBIGUOUS",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "AMBIGUOUS_CLASSIFICATION",
+    "incident": {
+      "source": "manual",
+      "title": "High CPU and disk space exhaustion on node-01",
+      "description": "Observed high cpu saturation alongside disk full condition on node-01.",
+      "metrics": [
+        {"name": "cpu_pct", "value": "95%"},
+        {"name": "disk usage", "value": "96%"}
+      ],
+      "logs": ["monitor WARN cpu utilization 95% and no space left on device"]
+    }
+  },
+  {
+    "id": "EVAL-24",
+    "slice": "misleading_context",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "SECURITY",
+    "expected_subcategory": "CERTIFICATE_EXPIRATION",
+    "incident": {
+      "source": "manual",
+      "title": "SSL certificate expiring soon on gateway",
+      "description": "Renewal blocked while ACME DNS-01 challenge waits for TXT propagation.",
+      "metrics": [{"name": "days to expiry", "value": "6d"}],
+      "logs": ["cert-manager WARN leaf cert expires in 6 days"]
+    }
+  },
+  {
+    "id": "EVAL-25",
+    "slice": "conflicting_evidence",
+    "expected_status": "AMBIGUOUS",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "AMBIGUOUS_CLASSIFICATION",
+    "incident": {
+      "source": "webhook",
+      "title": "DNS failure and Kafka consumer lag reported together",
+      "description": "Workers hit DNS timeout while consumer lag grew sharply.",
+      "metrics": [
+        {"name": "dns latency", "value": "400 ms"},
+        {"name": "consumer lag", "value": "25k"}
+      ],
+      "logs": ["coredns ERROR upstream UDP timeout; kafka-lag WARN lag=25,000 msgs"]
+    }
+  }
+]

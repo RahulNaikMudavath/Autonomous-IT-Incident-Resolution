@@ -1,4 +1,4 @@
-"""Agent 01 — Triage & Correlation Agent (Step 1.2: ingestion & normalization)."""
+"""Agent 01 — Triage & Correlation Agent (Step 1.3: classification)."""
 
 from datetime import datetime, timezone
 import time
@@ -10,41 +10,50 @@ from agents.core.context import AgentExecutionContext
 from agents.core.contracts import AgentInput, AgentMetadata, AgentOutput
 from agents.core.enums import AgentType, ExecutionStatus
 from agents.core.exceptions import AgentInputValidationError
+from agents.triage.classification.classifier import IncidentClassifier
+from agents.triage.classification.scorer import ClassificationPolicy
 from agents.triage.ingestion import IncidentIngestionService
 from agents.triage.normalizer import normalize_source, validate_nesting_depth
 from agents.triage.schemas import TriageInputPayload, TriageResultPayload
 
 
 class TriageCorrelationAgent(BaseAgent):
-    """Step 1.2 implementation for Agent 01.
+    """Step 1.3 implementation for Agent 01.
 
-    Validates, ingests, and normalizes incident inputs from supported sources
-    while keeping classification, severity prediction, priority calculation,
-    deduplication, correlation, RCA, LLM calls, and remediation unimplemented.
+    Validates, ingests, normalizes, and deterministically classifies incidents
+    with explainable evidence while keeping severity prediction, priority
+    calculation, deduplication, correlation, RCA, LLM calls, and remediation
+    unimplemented.
     """
 
     AGENT_ID = "triage_correlation"
     AGENT_NAME = "Triage & Correlation Agent"
-    AGENT_VERSION = "0.2.0"
+    AGENT_VERSION = "0.4.0"
     DESCRIPTION = (
-        "Validates, ingests, and normalizes incident inputs from supported "
-        "sources to provide the foundation for incident triage and correlation."
+        "Validates, ingests, normalizes, and classifies incident inputs using "
+        "a deterministic, explainable rule-based engine."
     )
     CAPABILITIES = (
         "input_validation",
         "execution_tracking",
         "incident_ingestion",
         "incident_normalization",
+        "incident_classification",
+        "rule_based_classification",
+        "explainable_classification",
+        "confidence_scoring",
     )
 
     def __init__(
         self,
         *,
         ingestion_service: IncidentIngestionService | None = None,
+        classifier: IncidentClassifier | None = None,
     ) -> None:
         self.ingestion_service = (
             ingestion_service if ingestion_service is not None else IncidentIngestionService()
         )
+        self.classifier = classifier if classifier is not None else IncidentClassifier()
 
     def get_metadata(self) -> AgentMetadata:
         return AgentMetadata(
@@ -58,6 +67,18 @@ class TriageCorrelationAgent(BaseAgent):
             input_schema_version="1.0",
             output_schema_version="1.0",
             foundation_stage=True,
+        )
+
+    def _policy_from_context(self, context: AgentExecutionContext) -> ClassificationPolicy:
+        snap = context.config_snapshot or {}
+        if "triage_classification_enabled" not in snap:
+            return self.classifier.policy
+        return ClassificationPolicy(
+            enabled=bool(snap.get("triage_classification_enabled", True)),
+            min_confidence=float(snap.get("triage_classification_min_confidence", 0.60)),
+            high_confidence=float(snap.get("triage_classification_high_confidence", 0.80)),
+            min_margin=float(snap.get("triage_classification_min_margin", 0.10)),
+            weights=self.classifier.policy.weights,
         )
 
     def validate_input(self, agent_input: AgentInput) -> AgentInput:
@@ -80,8 +101,6 @@ class TriageCorrelationAgent(BaseAgent):
                 update={"payload": payload.model_dump(exclude_none=True)}
             )
 
-        # For non-manual sources (database, alertmanager, webhook, simulation),
-        # validate adapter compatibility without mutating source payload structure.
         _, adapter = self.ingestion_service.select_adapter(canonical_source)
         if canonical_source != "database":
             adapter.normalize(
@@ -101,13 +120,17 @@ class TriageCorrelationAgent(BaseAgent):
         mono_start = time.monotonic()
         started_at = context.started_at
 
-        # 2-6. Retrieve authoritative DB incident, select adapter, normalize & validate.
+        # 2-5. Retrieve authoritative DB incident, select adapter, normalize & validate.
         normalized = self.ingestion_service.ingest_and_normalize(
             incident_id=context.incident_id,
             source=validated_input.source,
             payload=validated_input.payload,
             metadata=validated_input.metadata,
         )
+
+        # 6-11. Extract features, evaluate rules, score, resolve, explain & validate.
+        policy = self._policy_from_context(context)
+        classification = self.classifier.classify(normalized, policy_override=policy)
 
         normalization_status = (
             "partial" if normalized.normalization_warnings else "succeeded"
@@ -118,7 +141,7 @@ class TriageCorrelationAgent(BaseAgent):
             normalized_incident=normalized,
             normalization_warnings=list(normalized.normalization_warnings),
             triage_status="not_implemented",
-            classification=None,
+            classification=classification.model_dump(mode="json"),
             severity=None,
             priority=None,
             correlated_incident_ids=[],
@@ -127,6 +150,7 @@ class TriageCorrelationAgent(BaseAgent):
         warnings = [
             "Advanced triage capabilities are not implemented.",
             *normalized.normalization_warnings,
+            *classification.warnings,
         ]
 
         completed_at = datetime.now(timezone.utc)
@@ -134,7 +158,7 @@ class TriageCorrelationAgent(BaseAgent):
             completed_at = started_at
         duration_ms = max(0, int(round((time.monotonic() - mono_start) * 1000)))
 
-        # 7-8. Return structured output (persisted by AgentExecutionService via repository).
+        # 12-13. Return structured output (persisted by AgentExecutionService via repository).
         return AgentOutput(
             schema_version="1.0",
             execution_id=context.execution_id,

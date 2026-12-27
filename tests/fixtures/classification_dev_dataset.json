@@ -1,0 +1,100 @@
+[
+  {
+    "id": "DEV-01",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "STORAGE",
+    "expected_subcategory": "DISK_SPACE_EXHAUSTION",
+    "incident": {"source": "manual", "title": "Filesystem 98% full on /data", "description": ""}
+  },
+  {
+    "id": "DEV-02",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "UNRECOGNIZED_INCIDENT",
+    "incident": {"source": "manual", "title": "Routine disk usage report: 41% used", "description": "Weekly storage capacity snapshot."}
+  },
+  {
+    "id": "DEV-03",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "COMPUTE",
+    "expected_subcategory": "HIGH_CPU",
+    "incident": {"source": "manual", "title": "CPU usage exceeded 95% on worker-pool", "description": ""}
+  },
+  {
+    "id": "DEV-04",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "UNRECOGNIZED_INCIDENT",
+    "incident": {"source": "manual", "title": "Ordinary CPU utilization at 38%", "description": "Normal daytime utilization snapshot."}
+  },
+  {
+    "id": "DEV-05",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "SECURITY",
+    "expected_subcategory": "CERTIFICATE_EXPIRATION",
+    "incident": {"source": "manual", "title": "TLS certificate validity ending soon", "description": "Ingress leaf cert expires in 4 days."}
+  },
+  {
+    "id": "DEV-06",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "INSUFFICIENT_EVIDENCE",
+    "incident": {"source": "manual", "title": "Certificate inventory review", "description": "Annual review of internal leaf cert rotation schedule."}
+  },
+  {
+    "id": "DEV-07",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "DATABASE",
+    "expected_subcategory": "REPLICATION_LAG",
+    "incident": {"source": "manual", "title": "Database replica falling behind primary", "description": "Excessive replication delay detected."}
+  },
+  {
+    "id": "DEV-08",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "INSUFFICIENT_EVIDENCE",
+    "incident": {"source": "manual", "title": "Healthy replication status", "description": "Replication converged to 0ms lag across replicas."}
+  },
+  {
+    "id": "DEV-09",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "MESSAGING",
+    "expected_subcategory": "CONSUMER_LAG",
+    "incident": {"source": "manual", "title": "Consumer group falling behind on orders topic", "description": ""}
+  },
+  {
+    "id": "DEV-10",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "INSUFFICIENT_EVIDENCE",
+    "incident": {"source": "manual", "title": "CoreDNS maintenance summary", "description": "Flushed CoreDNS cache pods; DNS latency returned to 4ms."}
+  },
+  {
+    "id": "DEV-11",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "COMPUTE",
+    "expected_subcategory": "MEMORY_LEAK",
+    "incident": {"source": "manual", "title": "Persistent heap growth in session service", "description": ""}
+  },
+  {
+    "id": "DEV-12",
+    "expected_status": "CLASSIFIED",
+    "expected_category": "DATABASE",
+    "expected_subcategory": "CONNECTION_POOL_EXHAUSTION",
+    "incident": {"source": "manual", "title": "No available database connections on replica", "description": ""}
+  },
+  {
+    "id": "DEV-13",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "INSUFFICIENT_EVIDENCE",
+    "incident": {"source": "manual", "title": "Hypothetical outage exercise", "description": "If database fails it would cause connection pool exhaustion and memory leak."}
+  },
+  {
+    "id": "DEV-14",
+    "expected_status": "UNKNOWN",
+    "expected_category": "UNKNOWN",
+    "expected_subcategory": "INSUFFICIENT_EVIDENCE",
+    "incident": {"source": "manual", "title": "Post-incident remediation notes", "description": "Terminated idle database connections and captured heap dump."}
+  }
+]
