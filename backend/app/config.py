@@ -124,6 +124,7 @@ class Settings(BaseSettings):
     # Shared Multi-Agent Foundation Configuration (Step 1.1–1.6)
     agents_enabled: bool = True
     triage_agent_enabled: bool = True
+    root_cause_analysis_enabled: bool = True
     agent_execution_timeout_seconds: float = 30.0
     agent_max_payload_bytes: int = 65536
     triage_classification_enabled: bool = True
