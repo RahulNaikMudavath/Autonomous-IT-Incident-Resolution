@@ -21,6 +21,18 @@ class AgentFoundationConfig(BaseModel):
     triage_assessment_high_confidence: float = Field(default=0.80, gt=0.0, le=1.0)
     triage_assessment_min_evidence_coverage: float = Field(default=0.50, gt=0.0, le=1.0)
     triage_assessment_policy_version: str = Field(default="1.0.0", min_length=1, max_length=32)
+    triage_deduplication_enabled: bool = True
+    triage_deduplication_policy_version: str = Field(default="1.0.0", min_length=1, max_length=32)
+    triage_deduplication_fingerprint_version: str = Field(default="1.0.0", min_length=1, max_length=32)
+    triage_deduplication_window_minutes: int = Field(default=30, ge=1, le=10080)
+    triage_deduplication_active_window_minutes: int = Field(default=1440, ge=1, le=43200)
+    triage_deduplication_clock_skew_seconds: int = Field(default=120, ge=0, le=3600)
+    triage_deduplication_near_threshold: float = Field(default=0.90, gt=0.0, le=1.0)
+    triage_deduplication_possible_threshold: float = Field(default=0.75, gt=0.0, le=1.0)
+    triage_deduplication_min_margin: float = Field(default=0.05, ge=0.0, le=1.0)
+    triage_deduplication_min_evidence_coverage: float = Field(default=0.70, gt=0.0, le=1.0)
+    triage_deduplication_high_confidence: float = Field(default=0.85, gt=0.0, le=1.0)
+    triage_deduplication_max_candidates: int = Field(default=100, ge=1, le=1000)
 
     @model_validator(mode="after")
     def _validate_classification_thresholds(self) -> "AgentFoundationConfig":
@@ -31,6 +43,14 @@ class AgentFoundationConfig(BaseModel):
         if self.triage_assessment_high_confidence < self.triage_assessment_min_confidence:
             raise ValueError(
                 "triage_assessment_high_confidence must be >= triage_assessment_min_confidence."
+            )
+        if self.triage_deduplication_possible_threshold > self.triage_deduplication_near_threshold:
+            raise ValueError(
+                "triage_deduplication_possible_threshold must be <= triage_deduplication_near_threshold."
+            )
+        if self.triage_deduplication_active_window_minutes < self.triage_deduplication_window_minutes:
+            raise ValueError(
+                "triage_deduplication_active_window_minutes must be >= triage_deduplication_window_minutes."
             )
         return self
 
@@ -58,6 +78,18 @@ class AgentFoundationConfig(BaseModel):
             "triage_assessment_high_confidence": self.triage_assessment_high_confidence,
             "triage_assessment_min_evidence_coverage": self.triage_assessment_min_evidence_coverage,
             "triage_assessment_policy_version": self.triage_assessment_policy_version,
+            "triage_deduplication_enabled": self.triage_deduplication_enabled,
+            "triage_deduplication_policy_version": self.triage_deduplication_policy_version,
+            "triage_deduplication_fingerprint_version": self.triage_deduplication_fingerprint_version,
+            "triage_deduplication_window_minutes": self.triage_deduplication_window_minutes,
+            "triage_deduplication_active_window_minutes": self.triage_deduplication_active_window_minutes,
+            "triage_deduplication_clock_skew_seconds": self.triage_deduplication_clock_skew_seconds,
+            "triage_deduplication_near_threshold": self.triage_deduplication_near_threshold,
+            "triage_deduplication_possible_threshold": self.triage_deduplication_possible_threshold,
+            "triage_deduplication_min_margin": self.triage_deduplication_min_margin,
+            "triage_deduplication_min_evidence_coverage": self.triage_deduplication_min_evidence_coverage,
+            "triage_deduplication_high_confidence": self.triage_deduplication_high_confidence,
+            "triage_deduplication_max_candidates": self.triage_deduplication_max_candidates,
         }
 
 
@@ -79,4 +111,16 @@ def load_agent_config() -> AgentFoundationConfig:
         triage_assessment_high_confidence=float(settings.triage_assessment_high_confidence),
         triage_assessment_min_evidence_coverage=float(settings.triage_assessment_min_evidence_coverage),
         triage_assessment_policy_version=str(settings.triage_assessment_policy_version),
+        triage_deduplication_enabled=bool(settings.triage_deduplication_enabled),
+        triage_deduplication_policy_version=str(settings.triage_deduplication_policy_version),
+        triage_deduplication_fingerprint_version=str(settings.triage_deduplication_fingerprint_version),
+        triage_deduplication_window_minutes=int(settings.triage_deduplication_window_minutes),
+        triage_deduplication_active_window_minutes=int(settings.triage_deduplication_active_window_minutes),
+        triage_deduplication_clock_skew_seconds=int(settings.triage_deduplication_clock_skew_seconds),
+        triage_deduplication_near_threshold=float(settings.triage_deduplication_near_threshold),
+        triage_deduplication_possible_threshold=float(settings.triage_deduplication_possible_threshold),
+        triage_deduplication_min_margin=float(settings.triage_deduplication_min_margin),
+        triage_deduplication_min_evidence_coverage=float(settings.triage_deduplication_min_evidence_coverage),
+        triage_deduplication_high_confidence=float(settings.triage_deduplication_high_confidence),
+        triage_deduplication_max_candidates=int(settings.triage_deduplication_max_candidates),
     )
