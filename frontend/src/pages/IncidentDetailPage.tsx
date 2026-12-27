@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { RiskBadge, SeverityBadge, StatusBadge } from '../components/Badges';
 import { ConsoleShell } from '../components/ConsoleShell';
+import { IncidentAnalysisSection } from '../components/IncidentAnalysisSection';
 import { SlaCountdown } from '../components/SlaCountdown';
 import { useAegis } from '../context/AegisContext';
 
@@ -311,6 +312,9 @@ ${inc.validation.note}
           })}
         </ol>
       </section>
+
+      {/* Two-Agent AI Analysis Section (Phase 1: Agent 01 -> Agent 02) */}
+      <IncidentAnalysisSection incidentId={inc.id} onNotify={pushToast} />
 
       {/* Main Area: 2 Columns (7/12 Left / 5/12 Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
