@@ -543,13 +543,18 @@ def test_api_security_and_rbac_for_analysis_endpoints(client: TestClient):
     assert body["agent_02"]["status"] == "SUCCEEDED"
     assert body["agent_02"]["result"]["upstream_execution_id"] == body["agent_01"]["execution_id"]
 
-    # VIEWER receives sanitized persisted view
+    # VIEWER receives sanitized read-only summary (raw output payloads remain hidden)
     viewer_get = client.get("/api/incidents/INC-SEC-1/analysis", headers=viewer_headers)
     assert viewer_get.status_code == 200
     vbody = viewer_get.json()
     assert vbody["agent_01"]["sanitized"] is True
     assert vbody["agent_02"]["sanitized"] is True
-    assert vbody["agent_02"]["result"] is None
+    assert vbody["agent_01"]["output"] is None
+    assert vbody["agent_02"]["output"] is None
+    assert vbody["agent_01"]["warnings"] == []
+    assert vbody["agent_02"]["result"]["category"] == "database"
+    assert vbody["agent_02"]["result"]["probable_root_cause"]
+    assert vbody["agent_02"]["result"]["recommended_actions"]
 
 
 def test_api_disabled_agent_returns_503(client: TestClient, monkeypatch):
