@@ -350,6 +350,51 @@ def rollback_agent_executions_migration(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM schema_migrations WHERE version = 6")
 
 
+def _migrate_incident_fingerprints_table(conn: sqlite3.Connection) -> None:
+    """Create incident_fingerprints table and indexes non-destructively (migration v7)."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS incident_fingerprints (
+            id TEXT PRIMARY KEY,
+            incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+            authorized_scope_id TEXT NOT NULL DEFAULT 'default',
+            fingerprint_type TEXT NOT NULL CHECK (fingerprint_type IN ('source_event', 'alert_condition', 'incident_signature', 'occurrence')),
+            fingerprint_version TEXT NOT NULL,
+            fingerprint_hash TEXT NOT NULL,
+            fingerprint_completeness REAL NOT NULL DEFAULT 0.0,
+            identity_provenance TEXT NOT NULL DEFAULT 'unknown',
+            source_system TEXT,
+            source_integration_id TEXT,
+            environment TEXT,
+            service_identity TEXT,
+            resource_identity TEXT,
+            occurrence_timestamp TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(incident_id, authorized_scope_id, fingerprint_type, fingerprint_version)
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_lookup ON incident_fingerprints(fingerprint_type, fingerprint_version, fingerprint_hash)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_scope_hash ON incident_fingerprints(authorized_scope_id, fingerprint_hash)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_incident_id ON incident_fingerprints(incident_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_env_ts ON incident_fingerprints(environment, occurrence_timestamp)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_service_ts ON incident_fingerprints(service_identity, occurrence_timestamp)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_fp_resource_ts ON incident_fingerprints(resource_identity, occurrence_timestamp)")
+
+
+def rollback_incident_fingerprints_migration(conn: sqlite3.Connection) -> None:
+    """Rollback helper for migration v7 (use only in non-production environments)."""
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_resource_ts")
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_service_ts")
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_env_ts")
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_incident_id")
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_scope_hash")
+    conn.execute("DROP INDEX IF EXISTS idx_incident_fp_lookup")
+    conn.execute("DROP TABLE IF EXISTS incident_fingerprints")
+    conn.execute("DELETE FROM schema_migrations WHERE version = 7")
+
+
 def _split_sql_statements(sql_text: str) -> list[str]:
     """Split a SQL script into individual statements without triggering executescript()'s implicit commit."""
     statements: list[str] = []
@@ -401,6 +446,7 @@ def run_all_migrations(conn: sqlite3.Connection) -> None:
             (4, "enterprise_auth_users_sessions_reset_tokens", _migrate_users_to_phase2),
             (5, "ingestion_idempotency_and_unique_fingerprint", _migrate_idempotency_constraints),
             (6, "agent_executions_foundation", _migrate_agent_executions_table),
+            (7, "incident_fingerprints_deduplication", _migrate_incident_fingerprints_table),
         ]
         for version, migration_name, fn in migrations:
             if version not in applied:
