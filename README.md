@@ -17,7 +17,7 @@
 4. [Implemented Features & Console Pages](#4-implemented-features--console-pages)
 5. [Multi-Agent Pipeline, RAG & Policy Guardrails](#5-multi-agent-pipeline-rag--policy-guardrails)
 6. [Enterprise Security & Cryptographic Audit Ledger](#6-enterprise-security--cryptographic-audit-ledger)
-7. [Database Schema (22 Tables)](#7-database-schema-22-tables)
+7. [Database Schema (25 Tables)](#7-database-schema-25-tables)
 8. [API Endpoint Reference](#8-api-endpoint-reference)
 9. [Datasets & Curated Operational Corpus](#9-datasets--curated-operational-corpus)
 10. [Quick Start & Environment Configuration](#10-quick-start--environment-configuration)
@@ -262,7 +262,7 @@ Open `http://127.0.0.1:8000` in your browser. For frontend hot-reload during dev
 
 1. **Login & RBAC (`#/login`):** Sign in with your provisioned `ADMIN` account (`create_admin`), then inspect `#/users` and `#/sessions` to demonstrate Argon2id/JWT authentication and active session management.
 2. **Switch to `SANDBOX` & Trigger Real Disk Fault (`#/dashboard`):** Toggle execution mode to `SANDBOX`, observe live Host OS CPU/RAM/disk gauges, and trigger a **Sandbox `disk-full` Fault** — creating `12` real rotated log archive files inside `backend/sandbox_target/`.
-3. **Run Agent 01 Classification & Investigate (`#/agents`, `#/incidents/:id`):** Execute `triage_correlation` (`Agent 01 v0.4.0`) to observe deterministic `STORAGE` classification with inspectable matched evidence signals, then review Gemini RCA hypotheses and RAG runbook matches (`RB-104`).
+3. **Run Agent 01 Classification & Investigate (`#/agents`, `#/incidents/:id`):** Execute `triage_correlation` (`Agent 01 v0.7.0`) to observe deterministic `STORAGE` classification with inspectable matched evidence signals, then review Gemini RCA hypotheses and RAG runbook matches (`RB-104`).
 4. **Human Approval Gate & Real Purge (`#/approvals`):** Approve the High-Risk `ssh_purge_and_reload` step with an operator note; watch the status transition (`Awaiting Approval → Approved → Executing → Validating → Resolved`) while the `12` sandbox archive files purge to `0` with snapshots preserved.
 5. **Auto-Rollback Demo (`#/simulator`):** Trigger a simulation scenario with validation failure enabled to watch real-time SSE progress automatically invoke `rollback_service()` and set status to `Rolled Back`.
 6. **Verify Cryptographic Ledger (`#/audit-trail`):** Click **Verify Chain** (`GET /api/audit/verify`) to prove every event hash links cleanly (`prev_hash` → `event_hash`) without tampering, and export CSV (`GET /api/audit/export.csv`).
