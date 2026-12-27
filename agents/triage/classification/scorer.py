@@ -132,12 +132,28 @@ def _compare_metric(metric: ParsedMetric, op: str, threshold: float) -> bool:
     return _compare_numeric(metric.value, op, threshold)
 
 
-def _match_single_text(condition: MatchCondition, text: str) -> str | None:
+def _spans_overlap(start: int, end: int, blocked: tuple[tuple[int, int], ...]) -> bool:
+    return any(start < b_end and b_start < end for b_start, b_end in blocked)
+
+
+def _match_single_text(
+    condition: MatchCondition,
+    text: str,
+    *,
+    blocked_spans: tuple[tuple[int, int], ...] = (),
+) -> str | None:
     if condition.kind == "regex":
-        m = re.search(condition.value, text, re.IGNORECASE | re.UNICODE)
-        return m.group(0) if m else None
-    if condition.kind in ("phrase", "keyword"):
-        return _word_boundary_match(condition.value, text)
+        pattern = re.compile(condition.value, re.IGNORECASE | re.UNICODE)
+    elif condition.kind in ("phrase", "keyword"):
+        escaped = re.escape(condition.value.strip())
+        escaped = re.sub(r"\\ ", r"\\s+", escaped)
+        pattern = re.compile(rf"(?<!\w){escaped}(?!\w)", re.IGNORECASE | re.UNICODE)
+    else:
+        return None
+    for m in pattern.finditer(text):
+        if blocked_spans and _spans_overlap(m.start(), m.end(), blocked_spans):
+            continue
+        return m.group(0)
     return None
 
 
@@ -148,10 +164,21 @@ def _match_text_in_buckets(
     weights: EvidenceWeights,
     *,
     standalone_capable: bool = False,
+    healthy_spans: dict[str, tuple[tuple[int, int], ...]] | None = None,
+    healthy_fields: set[str] | None = None,
 ) -> list[ConditionMatch]:
     target_buckets = condition.fields or rule_buckets
     matches: list[ConditionMatch] = []
     needle = condition.value.strip()
+    is_suppressible = condition.kind in ("phrase", "keyword")
+
+    def _blocked_for(src_field: str) -> tuple[tuple[int, int], ...]:
+        if not is_suppressible or not healthy_spans:
+            return ()
+        return healthy_spans.get(src_field, ())
+
+    def _field_blocked(src_field: str) -> bool:
+        return bool(is_suppressible and healthy_fields and src_field in healthy_fields)
 
     for bucket in target_buckets:
         if bucket == "alert_name":
@@ -172,7 +199,11 @@ def _match_text_in_buckets(
                         )
                     )
             else:
-                matched = _match_single_text(condition, features.alert_name)
+                if _field_blocked("alert_name"):
+                    continue
+                matched = _match_single_text(
+                    condition, features.alert_name, blocked_spans=_blocked_for("alert_name")
+                )
                 if matched:
                     matches.append(
                         ConditionMatch(
@@ -187,9 +218,11 @@ def _match_text_in_buckets(
                         )
                     )
         elif bucket == "title":
-            if not features.title:
+            if not features.title or _field_blocked("title"):
                 continue
-            matched = _match_single_text(condition, features.title)
+            matched = _match_single_text(
+                condition, features.title, blocked_spans=_blocked_for("title")
+            )
             if matched:
                 matches.append(
                     ConditionMatch(
@@ -204,9 +237,11 @@ def _match_text_in_buckets(
                     )
                 )
         elif bucket == "description":
-            if not features.description_active:
+            if not features.description_active or _field_blocked("description"):
                 continue
-            matched = _match_single_text(condition, features.description_active)
+            matched = _match_single_text(
+                condition, features.description_active, blocked_spans=_blocked_for("description")
+            )
             if matched:
                 matches.append(
                     ConditionMatch(
@@ -222,12 +257,23 @@ def _match_text_in_buckets(
                 )
         elif bucket == "logs":
             # Stop at first matching log line per condition to prevent log spam inflation.
-            for idx, line in enumerate(features.logs_active):
-                matched = _match_single_text(condition, line)
+            log_entries = features.logs_active_indexed or tuple(
+                (f"logs[{idx}]", line) for idx, line in enumerate(features.logs_active)
+            )
+            for src_field, line in log_entries:
+                if _field_blocked(src_field):
+                    continue
+                matched = _match_single_text(
+                    condition, line, blocked_spans=_blocked_for(src_field)
+                )
                 if matched:
                     is_error_code = (condition.signal_group or "").startswith("error_code:")
                     out_bucket: FieldBucket = "metrics" if is_error_code else "logs"
-                    out_field = f"error_code[{idx}]" if is_error_code else f"logs[{idx}]"
+                    out_field = (
+                        src_field.replace("logs[", "error_code[", 1)
+                        if is_error_code
+                        else src_field
+                    )
                     matches.append(
                         ConditionMatch(
                             bucket=out_bucket,
@@ -242,9 +288,11 @@ def _match_text_in_buckets(
                     )
                     break
         elif bucket == "metrics":
-            if not features.metrics_text:
+            if not features.metrics_text or _field_blocked("metrics"):
                 continue
-            matched = _match_single_text(condition, features.metrics_text)
+            matched = _match_single_text(
+                condition, features.metrics_text, blocked_spans=_blocked_for("metrics")
+            )
             if matched:
                 matches.append(
                     ConditionMatch(
@@ -259,9 +307,13 @@ def _match_text_in_buckets(
                     )
                 )
         elif bucket == "labels_annotations":
-            if not features.labels_annotations_text:
+            if not features.labels_annotations_text or _field_blocked("labels_annotations"):
                 continue
-            matched = _match_single_text(condition, features.labels_annotations_text)
+            matched = _match_single_text(
+                condition,
+                features.labels_annotations_text,
+                blocked_spans=_blocked_for("labels_annotations"),
+            )
             if matched:
                 matches.append(
                     ConditionMatch(
@@ -276,9 +328,11 @@ def _match_text_in_buckets(
                     )
                 )
         elif bucket == "context":
-            if not features.context_text:
+            if not features.context_text or _field_blocked("service_host"):
                 continue
-            matched = _match_single_text(condition, features.context_text)
+            matched = _match_single_text(
+                condition, features.context_text, blocked_spans=_blocked_for("service_host")
+            )
             if matched:
                 matches.append(
                     ConditionMatch(
@@ -302,12 +356,15 @@ def evaluate_condition(
     weights: EvidenceWeights,
     *,
     standalone_capable: bool = False,
+    healthy_spans: dict[str, tuple[tuple[int, int], ...]] | None = None,
+    healthy_fields: set[str] | None = None,
 ) -> list[ConditionMatch]:
     """Evaluate a single declarative condition against extracted features."""
     if condition.kind == "quantitative_text":
         assert condition.operator is not None and condition.threshold is not None
         target_kind = condition.value.strip().lower()
         target_buckets = condition.fields or rule_buckets
+        qty_matches: list[ConditionMatch] = []
         for qty in features.text_quantities:
             if qty.kind != target_kind:
                 continue
@@ -317,7 +374,7 @@ def evaluate_condition(
                 continue
             if _compare_numeric(qty.value, condition.operator, condition.threshold):
                 bkt: FieldBucket = qty.bucket  # type: ignore[assignment]
-                return [
+                qty_matches.append(
                     ConditionMatch(
                         bucket=bkt,
                         source_field=qty.source_field,
@@ -328,8 +385,8 @@ def evaluate_condition(
                         signal_key=condition.signal_group or f"qty:{qty.kind}:{qty.bucket}",
                         specificity=condition.specificity,
                     )
-                ]
-        return []
+                )
+        return qty_matches
 
     if condition.kind == "metric_threshold":
         assert condition.operator is not None and condition.threshold is not None
@@ -344,10 +401,11 @@ def evaluate_condition(
                             bucket="metrics",
                             source_field=f"metrics.{metric.name}",
                             matched_value=f"{metric.name}={metric.raw_value}"[:120],
-                            contribution_score=(
-                                condition.weight_override
-                                if condition.weight_override is not None
-                                else weights.structured_metric_or_code
+                            contribution_score=_bucket_weight(
+                                "metrics",
+                                condition,
+                                weights,
+                                standalone_capable=standalone_capable,
                             ),
                             signal_key=condition.signal_group or f"metric:{needle}",
                             specificity=condition.specificity,
@@ -357,6 +415,39 @@ def evaluate_condition(
 
     if condition.kind == "http_status":
         target = condition.value.strip().lower()
+        target_buckets = condition.fields or rule_buckets
+
+        def _matches_http_target(code: str) -> bool:
+            if target in ("5xx", "4xx"):
+                return code.startswith(target[0])
+            return code == target
+
+        if features.http_status_observations:
+            http_matches: list[ConditionMatch] = []
+            for obs in features.http_status_observations:
+                if obs.bucket not in target_buckets:
+                    continue
+                if not _matches_http_target(obs.code):
+                    continue
+                bkt: FieldBucket = obs.bucket  # type: ignore[assignment]
+                http_matches.append(
+                    ConditionMatch(
+                        bucket=bkt,
+                        source_field=obs.source_field,
+                        matched_value=f"HTTP {obs.code}",
+                        contribution_score=_bucket_weight(
+                            bkt,
+                            condition,
+                            weights,
+                            standalone_capable=standalone_capable,
+                        ),
+                        signal_key=condition.signal_group or f"http:{target}",
+                        specificity=condition.specificity,
+                    )
+                )
+            return http_matches
+
+        # Fallback for callers supplying only http_status_codes without observations.
         matched_code: str | None = None
         if target in ("5xx", "4xx"):
             prefix = target[0]
@@ -376,10 +467,11 @@ def evaluate_condition(
                     bucket="metrics",
                     source_field="http_status",
                     matched_value=f"HTTP {matched_code}",
-                    contribution_score=(
-                        condition.weight_override
-                        if condition.weight_override is not None
-                        else weights.structured_metric_or_code
+                    contribution_score=_bucket_weight(
+                        "metrics",
+                        condition,
+                        weights,
+                        standalone_capable=standalone_capable,
                     ),
                     signal_key=condition.signal_group or f"http:{target}",
                     specificity=condition.specificity,
@@ -415,8 +507,121 @@ def evaluate_condition(
         return []
 
     return _match_text_in_buckets(
-        condition, features, rule_buckets, weights, standalone_capable=standalone_capable
+        condition,
+        features,
+        rule_buckets,
+        weights,
+        standalone_capable=standalone_capable,
+        healthy_spans=healthy_spans,
+        healthy_fields=healthy_fields,
     )
+
+
+def _all_applicable_metrics_healthy(
+    rule: ClassificationRule,
+    features: ExtractedFeatures,
+) -> bool:
+    """Return True iff at least one metric matches a threshold condition and none breach it."""
+    metric_conds = [
+        c
+        for c in (*rule.all_conditions, *rule.any_conditions)
+        if c.kind == "metric_threshold" and c.operator is not None and c.threshold is not None
+    ]
+    if not metric_conds or not features.metrics:
+        return False
+    matched_any = False
+    unhealthy_any = False
+    for metric in features.metrics:
+        for cond in metric_conds:
+            if cond.value.lower() not in metric.name.lower():
+                continue
+            if cond.metric_unit and metric.unit != cond.metric_unit:
+                continue
+            matched_any = True
+            assert cond.operator is not None and cond.threshold is not None
+            if _compare_metric(metric, cond.operator, cond.threshold):
+                unhealthy_any = True
+    return matched_any and not unhealthy_any
+
+
+def _healthy_quantity_spans_for_rule(
+    rule: ClassificationRule,
+    features: ExtractedFeatures,
+) -> tuple[dict[str, tuple[tuple[int, int], ...]], set[str]]:
+    """Return (healthy_spans_by_field, whole_healthy_fields) for a rule.
+
+    Healthy ``quantitative_text`` observations suppress only phrase/keyword
+    matches whose character spans overlap the healthy measurement rather than
+    every failure phrase in the same field. Entries without span metadata fall
+    back to field-level suppression for backward compatibility.
+    """
+    spans_by_field: dict[str, list[tuple[int, int]]] = {}
+    whole_healthy_fields: set[str] = set()
+
+    quant_conds = [
+        c
+        for c in (*rule.all_conditions, *rule.any_conditions)
+        if c.kind == "quantitative_text" and c.operator is not None and c.threshold is not None
+    ]
+    for qty in features.text_quantities:
+        matched_any = False
+        unhealthy_any = False
+        for cond in quant_conds:
+            if qty.kind != cond.value.strip().lower():
+                continue
+            target_buckets = cond.fields or rule.applicable_fields
+            if qty.bucket not in target_buckets:
+                continue
+            if cond.metric_unit and qty.unit != cond.metric_unit:
+                continue
+            matched_any = True
+            assert cond.operator is not None and cond.threshold is not None
+            if _compare_numeric(qty.value, cond.operator, cond.threshold):
+                unhealthy_any = True
+        if matched_any and not unhealthy_any:
+            if qty.start >= 0 and qty.end > qty.start:
+                spans_by_field.setdefault(qty.source_field, []).append((qty.start, qty.end))
+            else:
+                whole_healthy_fields.add(qty.source_field)
+
+    if _all_applicable_metrics_healthy(rule, features):
+        whole_healthy_fields.add("metrics")
+
+    frozen_spans = {field: tuple(spans) for field, spans in spans_by_field.items()}
+    return frozen_spans, whole_healthy_fields
+
+
+def _healthy_quantity_fields_for_rule(
+    rule: ClassificationRule,
+    features: ExtractedFeatures,
+) -> set[str]:
+    """Return source_fields where a rule's quantitative or metric threshold is explicitly healthy."""
+    healthy_fields: set[str] = set()
+    quant_conds = [
+        c
+        for c in (*rule.all_conditions, *rule.any_conditions)
+        if c.kind == "quantitative_text" and c.operator is not None and c.threshold is not None
+    ]
+    saw_field: set[str] = set()
+    unhealthy_fields: set[str] = set()
+    for qty in features.text_quantities:
+        for cond in quant_conds:
+            if qty.kind != cond.value.strip().lower():
+                continue
+            target_buckets = cond.fields or rule.applicable_fields
+            if qty.bucket not in target_buckets:
+                continue
+            if cond.metric_unit and qty.unit != cond.metric_unit:
+                continue
+            saw_field.add(qty.source_field)
+            assert cond.operator is not None and cond.threshold is not None
+            if _compare_numeric(qty.value, cond.operator, cond.threshold):
+                unhealthy_fields.add(qty.source_field)
+    healthy_fields.update(saw_field - unhealthy_fields)
+
+    if _all_applicable_metrics_healthy(rule, features):
+        healthy_fields.add("metrics")
+    return healthy_fields
 
 
 def evaluate_rule(
@@ -432,6 +637,8 @@ def evaluate_rule(
         if evaluate_condition(excl, features, rule.applicable_fields, weights):
             return []
 
+    healthy_spans, healthy_fields = _healthy_quantity_spans_for_rule(rule, features)
+
     collected: list[ConditionMatch] = []
 
     if rule.all_conditions:
@@ -442,6 +649,8 @@ def evaluate_rule(
                 rule.applicable_fields,
                 weights,
                 standalone_capable=rule.standalone_capable,
+                healthy_spans=healthy_spans,
+                healthy_fields=healthy_fields,
             )
             if not hits:
                 return []
@@ -457,6 +666,8 @@ def evaluate_rule(
                     rule.applicable_fields,
                     weights,
                     standalone_capable=rule.standalone_capable,
+                    healthy_spans=healthy_spans,
+                    healthy_fields=healthy_fields,
                 )
             )
         if not any_hits:

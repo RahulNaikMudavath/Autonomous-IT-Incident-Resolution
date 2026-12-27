@@ -1,8 +1,14 @@
 """Declarative, validated classification rule definitions (no dynamic code execution)."""
 
 from enum import Enum
+import importlib
 import re
-from typing import Literal
+from typing import Any, Literal
+
+# Load private stdlib AST parser dynamically so static type checkers (which lack
+# stubs for re._parser) do not report missing-module errors and Python 3.12+
+# avoids sre_parse DeprecationWarning.
+_re_parser: Any = importlib.import_module("re._parser")
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -58,28 +64,105 @@ FieldBucket = Literal[
 
 ComparisonOp = Literal["gt", "gte", "lt", "lte", "eq"]
 
-_UNSAFE_REGEX_PATTERNS: tuple[re.Pattern[str], ...] = (
-    # Nested quantifiers such as (a+)+, (.*)*, (\w+)+, (a{2,})+
-    re.compile(r"\([^)]*[+*][^)]*\)\s*[+*{]"),
-    # Overlapping unbounded wildcards like .*\s*.* or .*.*
-    re.compile(r"\.\*(?:\\[sSwWdD][*+?]|\s)*\.\*"),
-    # Backreferences (can cause exponential backtracking)
-    re.compile(r"\\[1-9]"),
+MAX_REGEX_LENGTH = 200
+_MAX_REGEX_NODES = 128
+_MAX_GROUP_DEPTH = 3
+_MAX_UNBOUNDED_REPEATS = 4
+_MAX_FINITE_REPEAT = 32
+_ALLOWED_ATOM_OPS = frozenset(
+    {
+        _re_parser.LITERAL,
+        _re_parser.NOT_LITERAL,
+        _re_parser.IN,
+        _re_parser.CATEGORY,
+    }
 )
 
-MAX_REGEX_LENGTH = 200
+
+def _walk_regex_ast(
+    parsed: Any,
+    *,
+    in_repeat: bool = False,
+    group_depth: int = 0,
+    state: dict[str, int],
+) -> None:
+    """Enforce a star-height-1, backtrack-safe regex grammar via stdlib AST."""
+    if group_depth > _MAX_GROUP_DEPTH:
+        raise ValueError(f"Regex nesting depth exceeds maximum of {_MAX_GROUP_DEPTH}.")
+
+    prev_unbounded = False
+    for op, av in parsed:
+        state["nodes"] += 1
+        if state["nodes"] > _MAX_REGEX_NODES:
+            raise ValueError(f"Regex AST exceeds maximum node budget of {_MAX_REGEX_NODES}.")
+
+        if op in (_re_parser.MAX_REPEAT, _re_parser.MIN_REPEAT):
+            if in_repeat:
+                raise ValueError("Nested quantifiers are not allowed in classification regexes.")
+            min_count, max_count, sub = av
+            is_unbounded = max_count == _re_parser.MAXREPEAT
+            if is_unbounded:
+                state["unbounded"] += 1
+                if state["unbounded"] > _MAX_UNBOUNDED_REPEATS:
+                    raise ValueError(
+                        f"Regex exceeds maximum of {_MAX_UNBOUNDED_REPEATS} unbounded quantifiers."
+                    )
+                if prev_unbounded:
+                    raise ValueError("Adjacent unbounded quantifiers are not allowed.")
+            elif max_count > _MAX_FINITE_REPEAT or min_count > _MAX_FINITE_REPEAT:
+                raise ValueError(f"Finite quantifier bound exceeds maximum of {_MAX_FINITE_REPEAT}.")
+
+            # Quantifiers may only wrap a single safe atom (never ANY, groups, or alternations).
+            if len(sub) != 1 or sub[0][0] not in _ALLOWED_ATOM_OPS:
+                raise ValueError(
+                    "Quantifiers may only wrap a single literal, character class, or category atom."
+                )
+            _walk_regex_ast(sub, in_repeat=True, group_depth=group_depth, state=state)
+            prev_unbounded = is_unbounded
+            continue
+
+        prev_unbounded = False
+
+        if op == _re_parser.SUBPATTERN:
+            if in_repeat:
+                raise ValueError("Quantified groups are not allowed in classification regexes.")
+            _group_id, _add_flags, _del_flags, sub = av
+            if _add_flags or _del_flags:
+                raise ValueError("Inline regex flag modifiers are not allowed.")
+            _walk_regex_ast(sub, in_repeat=False, group_depth=group_depth + 1, state=state)
+        elif op == _re_parser.BRANCH:
+            if in_repeat:
+                raise ValueError("Quantified alternations are not allowed in classification regexes.")
+            _none, branches = av
+            for branch in branches:
+                _walk_regex_ast(branch, in_repeat=False, group_depth=group_depth, state=state)
+        elif op in (
+            _re_parser.LITERAL,
+            _re_parser.NOT_LITERAL,
+            _re_parser.IN,
+            _re_parser.CATEGORY,
+            _re_parser.AT,
+            _re_parser.ANY,
+        ):
+            if op == _re_parser.ANY and in_repeat:
+                raise ValueError("Quantified wildcard '.' is not allowed in classification regexes.")
+        else:
+            # Rejects GROUPREF, GROUPREF_EXISTS, ASSERT, ASSERT_NOT, POSSESSIVE_REPEAT, etc.
+            raise ValueError(f"Unsupported regex construct '{op}' rejected for safety.")
 
 
 def validate_safe_regex(pattern: str) -> str:
-    """Validate regex length, syntax, and absence of obvious ReDoS patterns."""
+    """Validate regex syntax and restrict grammar to bounded, backtrack-safe constructs."""
     cleaned = (pattern or "").strip()
     if not cleaned:
         raise ValueError("Regex pattern must not be empty.")
     if len(cleaned) > MAX_REGEX_LENGTH:
         raise ValueError(f"Regex pattern exceeds maximum length of {MAX_REGEX_LENGTH}.")
-    for unsafe in _UNSAFE_REGEX_PATTERNS:
-        if unsafe.search(cleaned):
-            raise ValueError(f"Unsafe regex construct rejected: '{cleaned}'")
+    try:
+        parsed = _re_parser.parse(cleaned)
+    except re.error as exc:
+        raise ValueError(f"Invalid regex pattern '{cleaned}': {exc}") from exc
+    _walk_regex_ast(parsed, state={"nodes": 0, "unbounded": 0})
     try:
         re.compile(cleaned, re.IGNORECASE | re.UNICODE)
     except re.error as exc:
