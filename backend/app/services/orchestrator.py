@@ -645,13 +645,17 @@ class MultiAgentOrchestrator:
             ),
             "recommended_tools": [s["tool_name"] for s in preset["steps"]],
         }
+        executor_tools = sorted(
+            name for name, meta in TOOL_POLICY_CATALOG.items()
+            if "executor" in meta.get("allowed_agents", [])
+        )
         ai_plan = self.gemini.generate_json(
             system_prompt=(
                 "You are the AegisOps Orchestrator & RCA engine. Given raw alerts, logs, telemetry, and retrieved KB runbooks, "
                 "return strict JSON with keys: 'root_cause' (string), 'hypotheses' (list of 2-3 {title, confidence_pct}), "
-                "'summary' (concise string), and 'recommended_tools' (list of 2-3 valid tool names chosen strictly from: "
-                + ", ".join(sorted(TOOL_POLICY_CATALOG.keys()))
-                + ")."
+                "'summary' (concise string), and 'recommended_tools' (ordered list of 2-3 remediation tool names chosen strictly from executor-permitted tools: "
+                + ", ".join(executor_tools)
+                + "; e.g. snapshot read-only first, then remediation tool matching the KB runbook)."
             ),
             user_prompt=json.dumps({
                 "title": title,
@@ -662,6 +666,7 @@ class MultiAgentOrchestrator:
                 "alerts": alerts_list,
                 "logs": log_entries,
                 "telemetry": telemetry,
+                "baseline_tools": fallback_plan["recommended_tools"],
                 "kb_docs": [{"doc_id": d["doc_id"], "title": d["title"], "summary": d["summary"]} for d in rag_res["results"]],
             }),
             fallback=fallback_plan,
@@ -669,7 +674,7 @@ class MultiAgentOrchestrator:
         hypotheses = ai_plan.get("hypotheses") or fallback_plan["hypotheses"]
 
         raw_tools = ai_plan.get("recommended_tools") or fallback_plan["recommended_tools"]
-        valid_tools = [t for t in raw_tools if t in TOOL_POLICY_CATALOG]
+        valid_tools = [t for t in raw_tools if t in executor_tools]
         if not valid_tools:
             valid_tools = fallback_plan["recommended_tools"]
 
