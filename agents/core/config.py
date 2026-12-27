@@ -10,6 +10,7 @@ class AgentFoundationConfig(BaseModel):
 
     agents_enabled: bool = True
     triage_agent_enabled: bool = True
+    root_cause_analysis_enabled: bool = True
     execution_timeout_seconds: float = Field(default=30.0, gt=0.0, le=600.0)
     max_payload_bytes: int = Field(default=65536, ge=256, le=1048576)
     triage_classification_enabled: bool = True
@@ -101,6 +102,8 @@ class AgentFoundationConfig(BaseModel):
             return False
         if agent_id == "triage_correlation":
             return self.triage_agent_enabled
+        if agent_id == "root_cause_analysis":
+            return self.root_cause_analysis_enabled
         return False
 
     def safe_snapshot(self) -> dict[str, bool | float | int | str]:
@@ -108,6 +111,7 @@ class AgentFoundationConfig(BaseModel):
         return {
             "agents_enabled": self.agents_enabled,
             "triage_agent_enabled": self.triage_agent_enabled,
+            "root_cause_analysis_enabled": self.root_cause_analysis_enabled,
             "execution_timeout_seconds": self.execution_timeout_seconds,
             "max_payload_bytes": self.max_payload_bytes,
             "triage_classification_enabled": self.triage_classification_enabled,
@@ -165,6 +169,7 @@ def load_agent_config() -> AgentFoundationConfig:
     return AgentFoundationConfig(
         agents_enabled=bool(settings.agents_enabled),
         triage_agent_enabled=bool(settings.triage_agent_enabled),
+        root_cause_analysis_enabled=bool(settings.root_cause_analysis_enabled),
         execution_timeout_seconds=float(settings.agent_execution_timeout_seconds),
         max_payload_bytes=int(settings.agent_max_payload_bytes),
         triage_classification_enabled=bool(settings.triage_classification_enabled),
