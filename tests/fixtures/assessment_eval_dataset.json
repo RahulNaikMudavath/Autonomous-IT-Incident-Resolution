@@ -1,0 +1,221 @@
+[
+  {
+    "id": "AEVAL-01",
+    "expected_severity": "CRITICAL",
+    "expected_priority": "P1",
+    "service_metadata": {
+      "service_name": "checkout-api",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_0",
+      "customer_facing": true,
+      "contractual_response_sla_minutes": 15
+    },
+    "incident": {
+      "source": "alertmanager",
+      "title": "Major outage on checkout-api",
+      "description": "Service unavailable across multi-region outage. Customers unable to complete orders; failed business transactions. 12000 affected users across 3 affected regions. Rapidly worsening, no workaround available.",
+      "service": "checkout-api",
+      "environment": "PRODUCTION",
+      "reported_severity": "Critical",
+      "occurred_at": "2026-12-27T03:40:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-02",
+    "expected_severity": "CRITICAL",
+    "expected_priority": "P1",
+    "service_metadata": {
+      "service_name": "ledger-db",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_0"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Confirmed major data loss on ledger-db",
+      "description": "Irreversible data loss and data corruption affecting 500 affected users. Immediate operational consequences; no workaround.",
+      "service": "ledger-db",
+      "environment": "PRODUCTION",
+      "reported_severity": "High",
+      "occurred_at": "2026-12-27T03:50:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-03",
+    "expected_severity": "CRITICAL",
+    "expected_priority": "P1",
+    "service_metadata": {
+      "service_name": "identity-service",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_0"
+    },
+    "incident": {
+      "source": "webhook",
+      "title": "Ransomware detected on identity-service",
+      "description": "Confirmed security compromise with exfiltration confirmed on 4 affected hosts. Immediate action required.",
+      "service": "identity-service",
+      "environment": "PRODUCTION",
+      "reported_severity": "Critical",
+      "occurred_at": "2026-12-27T03:52:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-04",
+    "expected_severity": "HIGH",
+    "expected_priority": "P1",
+    "service_metadata": {
+      "service_name": "orders-api",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_1"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Service degradation on orders-api",
+      "description": "Availability dropped to 88%, error rate 18%, customer-facing degradation affecting 400 affected users. Rapidly worsening with no workaround available.",
+      "service": "orders-api",
+      "environment": "PRODUCTION",
+      "reported_severity": "High",
+      "occurred_at": "2026-12-27T03:45:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-05",
+    "expected_severity": "HIGH",
+    "expected_priority": "P2",
+    "service_metadata": {
+      "service_name": "search-api",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_1"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Latency degradation on search-api",
+      "description": "Significant service degradation with error rate 6% and customer-facing degradation affecting 250 affected users. Stable at current rate; verified workaround available.",
+      "service": "search-api",
+      "environment": "PRODUCTION",
+      "reported_severity": "Medium",
+      "occurred_at": "2026-12-27T03:30:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-06",
+    "expected_severity": "MEDIUM",
+    "expected_priority": "P3",
+    "service_metadata": {
+      "service_name": "analytics-ui",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_2"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Partial degradation on analytics-ui",
+      "description": "Internal operational disruption affecting 2 affected pods; error rate 2%. Stable for 2 hours.",
+      "service": "analytics-ui",
+      "environment": "PRODUCTION",
+      "reported_severity": "Medium",
+      "occurred_at": "2026-12-27T02:00:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-07",
+    "expected_severity": "LOW",
+    "expected_priority": "P4",
+    "service_metadata": {
+      "service_name": "sandbox-worker",
+      "environment": "DEVELOPMENT",
+      "criticality": "TIER_3"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Isolated pod failure in sandbox-worker",
+      "description": "CrashLoopBackOff on 1 affected pod. Internal operational disruption not affecting customers. Stable at current level.",
+      "service": "sandbox-worker",
+      "environment": "DEVELOPMENT",
+      "reported_severity": "High",
+      "occurred_at": "2026-12-27T03:00:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-08",
+    "expected_severity": "INFO",
+    "expected_priority": "P5",
+    "service_metadata": {
+      "service_name": "wiki-app",
+      "environment": "TEST",
+      "criticality": "TIER_3"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Scheduled notice: informational event",
+      "description": "No service disruption and no user impact. 0 affected hosts, 0 affected users.",
+      "service": "wiki-app",
+      "environment": "TEST",
+      "reported_severity": "Low",
+      "occurred_at": "2026-12-27T03:50:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-09",
+    "expected_severity": "UNKNOWN",
+    "expected_priority": "UNKNOWN",
+    "incident": {
+      "source": "manual",
+      "title": "Disk usage at 92% on storage node",
+      "description": "No outage or business impact confirmed yet.",
+      "reported_severity": "High"
+    }
+  },
+  {
+    "id": "AEVAL-10",
+    "expected_severity": "UNKNOWN",
+    "expected_priority": "UNKNOWN",
+    "incident": {
+      "source": "manual",
+      "title": "Something is wrong",
+      "description": "Intermittent issue reported without details."
+    }
+  },
+  {
+    "id": "AEVAL-11",
+    "expected_severity": "HIGH",
+    "expected_priority": "P2",
+    "service_metadata": {
+      "service_name": "edge-gw",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_2"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Unclassified gateway outage",
+      "description": "Service unavailable with widespread customer impact affecting 2000 affected users. Verified workaround in place.",
+      "service": "edge-gw",
+      "environment": "PRODUCTION",
+      "reported_severity": "Critical",
+      "occurred_at": "2026-12-27T03:50:00Z"
+    }
+  },
+  {
+    "id": "AEVAL-12",
+    "expected_severity": "CRITICAL",
+    "expected_priority": "P2",
+    "assessment_basis": "AT_INCIDENT_OPEN",
+    "service_metadata": {
+      "service_name": "billing-core",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_0"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Widespread outage on billing-core (recovered)",
+      "description": "Service unavailable with failed business transactions and 8000 affected users. Service restored and fully recovered.",
+      "service": "billing-core",
+      "environment": "PRODUCTION",
+      "status": "Resolved",
+      "reported_severity": "Critical",
+      "occurred_at": "2026-12-27T01:00:00Z",
+      "metadata": {
+        "acknowledged_at": "2026-12-27T01:05:00Z",
+        "resolved_at": "2026-12-27T01:40:00Z"
+      }
+    }
+  }
+]

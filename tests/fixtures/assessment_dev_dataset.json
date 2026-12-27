@@ -1,0 +1,108 @@
+[
+  {
+    "id": "ADEV-01",
+    "expected_severity": "CRITICAL",
+    "expected_priority": "P1",
+    "service_metadata": {
+      "service_name": "payments-gateway",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_0",
+      "customer_facing": true
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Complete outage on payments-gateway",
+      "description": "Service is unavailable with widespread customer impact and failed business transactions. 5000 affected users, all regions affected. Rapidly worsening, no workaround available.",
+      "service": "payments-gateway",
+      "environment": "PRODUCTION",
+      "reported_severity": "Critical",
+      "occurred_at": "2026-12-27T03:50:00Z"
+    }
+  },
+  {
+    "id": "ADEV-02",
+    "expected_severity": "HIGH",
+    "expected_priority": "P2",
+    "service_metadata": {
+      "service_name": "catalog-service",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_1"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Significant service degradation with elevated error rate",
+      "description": "High CPU utilization at 92% with error rate 12% and customer-facing degradation affecting 300 affected users. Verified workaround available.",
+      "service": "catalog-service",
+      "environment": "PRODUCTION",
+      "reported_severity": "High",
+      "occurred_at": "2026-12-27T03:30:00Z"
+    }
+  },
+  {
+    "id": "ADEV-03",
+    "expected_severity": "MEDIUM",
+    "expected_priority": "P3",
+    "service_metadata": {
+      "service_name": "reporting-batch",
+      "environment": "STAGING",
+      "criticality": "TIER_2"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Partial degradation on reporting-batch",
+      "description": "Internal operational disruption on 2 affected hosts; error rate 3%. Stable at current level.",
+      "service": "reporting-batch",
+      "environment": "STAGING",
+      "reported_severity": "Medium",
+      "occurred_at": "2026-12-27T03:00:00Z"
+    }
+  },
+  {
+    "id": "ADEV-04",
+    "expected_severity": "INFO",
+    "expected_priority": "P5",
+    "service_metadata": {
+      "service_name": "docs-site",
+      "environment": "DEVELOPMENT",
+      "criticality": "TIER_3"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Informational event: routine check passed",
+      "description": "No service disruption and no user impact observed on 0 affected users, 0 affected hosts.",
+      "service": "docs-site",
+      "environment": "DEVELOPMENT",
+      "reported_severity": "Low",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    }
+  },
+  {
+    "id": "ADEV-05",
+    "expected_severity": "UNKNOWN",
+    "expected_priority": "UNKNOWN",
+    "incident": {
+      "source": "manual",
+      "title": "Something is wrong",
+      "description": "Please take a look."
+    }
+  },
+  {
+    "id": "ADEV-06",
+    "expected_severity": "CRITICAL",
+    "expected_priority": "P1",
+    "service_metadata": {
+      "service_name": "auth-core",
+      "environment": "PRODUCTION",
+      "criticality": "TIER_1"
+    },
+    "incident": {
+      "source": "manual",
+      "title": "Confirmed active critical security compromise on auth-core",
+      "description": "Confirmed active breach with unauthorized admin access confirmed. No workaround available.",
+      "service": "auth-core",
+      "environment": "PRODUCTION",
+      "reported_severity": "High",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    }
+  }
+]
