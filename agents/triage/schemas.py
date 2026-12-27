@@ -106,3 +106,4 @@ class TriageResultPayload(BaseModel):
     deduplication: dict[str, Any] | None = None
     correlation: dict[str, Any] | None = None
     correlated_incident_ids: list[str] = Field(default_factory=list)
+    ai_triage: dict[str, Any] | None = None

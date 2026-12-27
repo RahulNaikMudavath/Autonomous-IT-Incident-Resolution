@@ -7,9 +7,12 @@ import json
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ValidationError
 
+from agents.core.exceptions import AgentError
+from agents.services.analysis_service import TwoAgentAnalysisService
+from agents.services.execution_service import TrustedActor
 from backend.app.config import settings
 from backend.app.db.database import db_session
 from backend.app.db.seed import seed_database
@@ -18,6 +21,7 @@ from backend.app.security.dependencies import (
     AuthenticatedUser,
     require_active_user,
     require_admin,
+    require_role,
     verify_webhook_auth,
 )
 from backend.app.services.host_telemetry import SandboxTargetManager, get_live_host_metrics
@@ -43,6 +47,20 @@ orchestrator = MultiAgentOrchestrator()
 rag_service = KnowledgeBaseRAG(orchestrator.gemini)
 audit_service = AuditService()
 sandbox_mgr = SandboxTargetManager()
+analysis_service = TwoAgentAnalysisService()
+
+
+def _analysis_error_response(exc: AgentError) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.http_status,
+        content={
+            "detail": exc.safe_message,
+            "error": {
+                "code": exc.code,
+                "message": exc.safe_message,
+            },
+        },
+    )
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -919,6 +937,54 @@ def incident_summary(
         return {"incident_id": incident_id, "summary": text}
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.post("/incidents/{incident_id}/analyze")
+def analyze_incident(
+    incident_id: str,
+    principal: AuthenticatedUser = Depends(require_role("ADMIN", "OPERATOR")),
+) -> Any:
+    """Run sequential two-agent analysis (Agent 01 -> Agent 02) on an existing incident."""
+    actor = TrustedActor(
+        user_id=principal.id,
+        identity=principal.email,
+        role=principal.role,
+    )
+    try:
+        result = analysis_service.run_analysis(
+            incident_id=incident_id,
+            actor=actor,
+        )
+    except AgentError as exc:
+        return _analysis_error_response(exc)
+
+    status_code = 200
+    if result["status"] == "partial_failure":
+        status_code = 207
+    elif result["status"] == "failed":
+        status_code = 502
+    return JSONResponse(status_code=status_code, content=result)
+
+
+@router.get("/incidents/{incident_id}/analysis")
+def get_incident_analysis(
+    incident_id: str,
+    user: AuthenticatedUser = Depends(require_active_user),
+) -> Any:
+    """Retrieve persisted two-agent analysis results for an incident."""
+    actor = TrustedActor(
+        user_id=user.id,
+        identity=user.email,
+        role=user.role,
+    )
+    try:
+        result = analysis_service.get_latest_analysis(
+            incident_id=incident_id,
+            actor=actor,
+        )
+    except AgentError as exc:
+        return _analysis_error_response(exc)
+    return result
 
 
 @router.get("/approvals")

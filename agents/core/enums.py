@@ -12,6 +12,7 @@ class AgentType(str, Enum):
 
     ORCHESTRATOR = "orchestrator"
     TRIAGE = "triage"
+    RCA = "rca"
     INVESTIGATION = "investigation"
     PLANNER = "planner"
     EXECUTOR = "executor"

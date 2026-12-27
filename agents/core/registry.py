@@ -116,9 +116,12 @@ def initialize_agent_registry(
     on_registered: RegistrationHook | None = None,
 ) -> AgentRegistry:
     """Idempotently register all built-in AegisOps agents in deterministic order."""
+    from agents.rca.agent import RootCauseAnalysisAgent
     from agents.triage.agent import TriageCorrelationAgent
 
     target = registry if registry is not None else agent_registry
     if not target.contains("triage_correlation"):
         target.register(TriageCorrelationAgent(), on_registered=on_registered)
+    if not target.contains("root_cause_analysis"):
+        target.register(RootCauseAnalysisAgent(), on_registered=on_registered)
     return target
