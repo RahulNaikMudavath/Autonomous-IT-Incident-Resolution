@@ -233,7 +233,7 @@ def test_registry_register_duplicate_unknown_and_disabled():
 
     meta = reg.get_metadata("triage_correlation")
     assert meta.name == "Triage & Correlation Agent"
-    assert meta.version == "0.5.0"
+    assert meta.version == "0.6.0"
     assert meta.capabilities == [
         "input_validation",
         "execution_tracking",
@@ -249,6 +249,13 @@ def test_registry_register_duplicate_unknown_and_disabled():
         "urgency_assessment",
         "sla_evaluation",
         "explainable_assessment",
+        "incident_deduplication",
+        "incident_fingerprinting",
+        "exact_duplicate_detection",
+        "near_duplicate_detection",
+        "similarity_scoring",
+        "canonical_incident_recommendation",
+        "explainable_deduplication",
     ]
     assert meta.foundation_stage is True
 
@@ -332,7 +339,7 @@ def test_triage_skeleton_execution_and_validation():
     validated = agent.validate_output(out, ctx)
     assert validated.status == ExecutionStatus.SUCCEEDED
     assert validated.agent_id == "triage_correlation"
-    assert validated.agent_version == "0.5.0"
+    assert validated.agent_version == "0.6.0"
     assert validated.confidence is None
     assert validated.error is None
     assert validated.result["input_validated"] is True

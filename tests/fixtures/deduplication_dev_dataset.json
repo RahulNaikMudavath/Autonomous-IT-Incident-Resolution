@@ -1,0 +1,120 @@
+[
+  {
+    "id": "DDEV-01",
+    "expected_decision": "EXACT_DUPLICATE",
+    "expected_is_duplicate": true,
+    "incoming": {
+      "incident_id": "INC-DDEV-1B",
+      "source": "alertmanager",
+      "source_event_id": "am-evt-9001",
+      "title": "High CPU on web-03",
+      "description": "Sustained high CPU utilization on web-03.",
+      "service": "web-frontend",
+      "host": "web-03",
+      "environment": "production",
+      "alert_name": "HighCPU",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-DDEV-1A",
+        "source": "alertmanager",
+        "source_event_id": "am-evt-9001",
+        "title": "High CPU on web-03",
+        "description": "Sustained high CPU utilization on web-03.",
+        "service": "web-frontend",
+        "host": "web-03",
+        "environment": "production",
+        "alert_name": "HighCPU",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DDEV-02",
+    "expected_decision": "NEAR_DUPLICATE",
+    "expected_is_duplicate": true,
+    "incoming": {
+      "incident_id": "INC-DDEV-2B",
+      "source": "manual",
+      "title": "CPU utilization high on web-03",
+      "description": "High CPU usage observed on web-03.",
+      "service": "web-frontend",
+      "host": "web-03",
+      "environment": "production",
+      "alert_name": "HighCPU",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-DDEV-2A",
+        "source": "manual",
+        "title": "High CPU usage on web-03",
+        "description": "High CPU utilization observed on web-03.",
+        "service": "web-frontend",
+        "host": "web-03",
+        "environment": "production",
+        "alert_name": "HighCPU",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DDEV-03",
+    "expected_decision": "NOT_DUPLICATE",
+    "expected_is_duplicate": false,
+    "incoming": {
+      "incident_id": "INC-DDEV-3B",
+      "source": "manual",
+      "title": "High CPU on web-04",
+      "description": "High CPU usage on web-04.",
+      "service": "web-frontend",
+      "host": "web-04",
+      "environment": "production",
+      "alert_name": "HighCPU",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-DDEV-3A",
+        "source": "manual",
+        "title": "High CPU on web-03",
+        "description": "High CPU usage on web-03.",
+        "service": "web-frontend",
+        "host": "web-03",
+        "environment": "production",
+        "alert_name": "HighCPU",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DDEV-04",
+    "expected_decision": "NOT_DUPLICATE",
+    "expected_is_duplicate": false,
+    "incoming": {
+      "incident_id": "INC-DDEV-4B",
+      "source": "manual",
+      "title": "High CPU on app-01",
+      "description": "High CPU usage.",
+      "service": "orders-api",
+      "host": "app-01",
+      "environment": "staging",
+      "alert_name": "HighCPU",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-DDEV-4A",
+        "source": "manual",
+        "title": "High CPU on app-01",
+        "description": "High CPU usage.",
+        "service": "orders-api",
+        "host": "app-01",
+        "environment": "production",
+        "alert_name": "HighCPU",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  }
+]
