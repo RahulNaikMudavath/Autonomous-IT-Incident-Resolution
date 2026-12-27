@@ -1,0 +1,223 @@
+[
+  {
+    "id": "DEVAL-01",
+    "expected_decision": "EXACT_DUPLICATE",
+    "expected_is_duplicate": true,
+    "incoming": {
+      "incident_id": "INC-EV-1B",
+      "source": "webhook",
+      "source_event_id": "wh-disk-77",
+      "title": "Disk full on prod-db-05",
+      "description": "No space left on device /data.",
+      "service": "ledger-db",
+      "host": "prod-db-05",
+      "environment": "production",
+      "alert_name": "DiskFull",
+      "occurred_at": "2026-12-27T03:52:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-EV-1A",
+        "source": "webhook",
+        "source_event_id": "wh-disk-77",
+        "title": "Disk full on prod-db-05",
+        "description": "No space left on device /data.",
+        "service": "ledger-db",
+        "host": "prod-db-05",
+        "environment": "production",
+        "alert_name": "DiskFull",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DEVAL-02",
+    "expected_decision": "NEAR_DUPLICATE",
+    "expected_is_duplicate": true,
+    "incoming": {
+      "incident_id": "INC-EV-2B",
+      "source": "webhook",
+      "title": "High CPU usage on worker-09",
+      "description": "CPU utilization high on worker-09.",
+      "service": "billing-worker",
+      "host": "worker-09",
+      "environment": "production",
+      "alert_name": "WorkerCPUHigh",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-EV-2A",
+        "source": "alertmanager",
+        "title": "CPU utilization high on worker-09",
+        "description": "High CPU usage on worker-09.",
+        "service": "billing-worker",
+        "host": "worker-09",
+        "environment": "production",
+        "alert_name": "WorkerCPUHigh",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DEVAL-03",
+    "expected_decision": "NOT_DUPLICATE",
+    "expected_is_duplicate": false,
+    "incoming": {
+      "incident_id": "INC-EV-3B",
+      "source": "manual",
+      "title": "HTTP 503 on edge-02",
+      "description": "HTTP 503 Service Unavailable.",
+      "service": "edge-gw",
+      "host": "edge-02",
+      "environment": "production",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-EV-3A",
+        "source": "manual",
+        "title": "HTTP 401 on edge-02",
+        "description": "HTTP 401 Unauthorized.",
+        "service": "edge-gw",
+        "host": "edge-02",
+        "environment": "production",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DEVAL-04",
+    "expected_decision": "NOT_DUPLICATE",
+    "expected_is_duplicate": false,
+    "incoming": {
+      "incident_id": "INC-EV-4B",
+      "source": "alertmanager",
+      "title": "Disk full on cache-01",
+      "description": "No space left on device.",
+      "service": "cache-tier",
+      "host": "cache-01",
+      "environment": "production",
+      "alert_name": "DiskFull",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-EV-4A",
+        "source": "alertmanager",
+        "title": "Disk full on cache-01",
+        "description": "No space left on device.",
+        "service": "cache-tier",
+        "host": "cache-01",
+        "environment": "production",
+        "alert_name": "DiskFull",
+        "status": "Resolved",
+        "occurred_at": "2026-12-26T12:00:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DEVAL-05",
+    "expected_decision": "NOT_DUPLICATE",
+    "expected_is_duplicate": false,
+    "incoming": {
+      "incident_id": "INC-EV-5B",
+      "source": "alertmanager",
+      "source_event_id": "shared-id-123",
+      "title": "DNS timeout on auth-01",
+      "description": "NXDOMAIN errors on auth-01.",
+      "service": "auth-svc",
+      "host": "auth-01",
+      "environment": "production",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-EV-5A",
+        "source": "webhook",
+        "source_event_id": "shared-id-123",
+        "title": "Queue backlog on billing-02",
+        "description": "Kafka consumer lag on billing-02.",
+        "service": "billing-svc",
+        "host": "billing-02",
+        "environment": "production",
+        "occurred_at": "2026-12-27T03:55:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DEVAL-06",
+    "expected_decision": "INSUFFICIENT_EVIDENCE",
+    "expected_is_duplicate": false,
+    "incoming": {
+      "incident_id": "INC-EV-6B",
+      "source": "manual",
+      "title": "Slowness reported",
+      "description": "Users mention slow page."
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-EV-6A",
+        "source": "manual",
+        "title": "Slowness reported",
+        "description": "Users mention slow page."
+      }
+    ]
+  },
+  {
+    "id": "DEVAL-07",
+    "expected_decision": "NOT_DUPLICATE",
+    "expected_is_duplicate": false,
+    "incoming": {
+      "incident_id": "INC-EV-7B",
+      "source": "manual",
+      "title": "High memory usage on api-03",
+      "description": "High memory utilization.",
+      "service": "orders-api",
+      "host": "api-03",
+      "environment": "production",
+      "alert_name": "HighMemory",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-EV-7A",
+        "source": "manual",
+        "title": "High CPU usage on api-03",
+        "description": "High CPU utilization.",
+        "service": "orders-api",
+        "host": "api-03",
+        "environment": "production",
+        "alert_name": "HighCPU",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  },
+  {
+    "id": "DEVAL-08",
+    "expected_decision": "NOT_DUPLICATE",
+    "expected_is_duplicate": false,
+    "incoming": {
+      "incident_id": "INC-EV-8B",
+      "source": "manual",
+      "title": "Service restored successfully",
+      "description": "Investigation completed.",
+      "service": "search-api",
+      "host": "search-01",
+      "environment": "production",
+      "occurred_at": "2026-12-27T03:55:00Z"
+    },
+    "candidates": [
+      {
+        "incident_id": "INC-EV-8A",
+        "source": "manual",
+        "title": "Service restored successfully",
+        "description": "Investigation completed.",
+        "service": "search-api",
+        "host": "search-01",
+        "environment": "production",
+        "occurred_at": "2026-12-27T03:50:00Z"
+      }
+    ]
+  }
+]

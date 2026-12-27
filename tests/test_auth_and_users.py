@@ -633,7 +633,7 @@ def test_phase1_to_phase2_sqlite_migration_preserves_history(tmp_path: Path):
             r["version"]
             for r in upgraded.execute("SELECT version FROM schema_migrations ORDER BY version ASC").fetchall()
         ]
-        assert mig_versions == [1, 2, 3, 4, 5, 6]
+        assert mig_versions == [1, 2, 3, 4, 5, 6, 7]
         upgraded.close()
     finally:
         settings.database_path = prev_db

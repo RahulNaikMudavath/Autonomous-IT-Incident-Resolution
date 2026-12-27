@@ -1,3 +1,4 @@
+import math
 import os
 from pathlib import Path
 import secrets
@@ -5,7 +6,7 @@ import threading
 import time
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -120,7 +121,7 @@ class Settings(BaseSettings):
     alertmanager_webhook_secret: str = ""
     webhook_secret: str = ""
 
-    # Shared Multi-Agent Foundation Configuration (Step 1.1–1.4)
+    # Shared Multi-Agent Foundation Configuration (Step 1.1–1.5)
     agents_enabled: bool = True
     triage_agent_enabled: bool = True
     agent_execution_timeout_seconds: float = 30.0
@@ -134,6 +135,18 @@ class Settings(BaseSettings):
     triage_assessment_high_confidence: float = 0.80
     triage_assessment_min_evidence_coverage: float = 0.50
     triage_assessment_policy_version: str = "1.0.0"
+    triage_deduplication_enabled: bool = True
+    triage_deduplication_policy_version: str = "1.0.0"
+    triage_deduplication_fingerprint_version: str = "1.0.0"
+    triage_deduplication_window_minutes: int = 30
+    triage_deduplication_active_window_minutes: int = 1440
+    triage_deduplication_clock_skew_seconds: int = 120
+    triage_deduplication_near_threshold: float = 0.90
+    triage_deduplication_possible_threshold: float = 0.75
+    triage_deduplication_min_margin: float = 0.05
+    triage_deduplication_min_evidence_coverage: float = 0.70
+    triage_deduplication_high_confidence: float = 0.85
+    triage_deduplication_max_candidates: int = 100
 
     @field_validator(
         "triage_classification_min_confidence",
@@ -141,21 +154,89 @@ class Settings(BaseSettings):
         "triage_assessment_min_confidence",
         "triage_assessment_high_confidence",
         "triage_assessment_min_evidence_coverage",
+        "triage_deduplication_near_threshold",
+        "triage_deduplication_possible_threshold",
+        "triage_deduplication_min_evidence_coverage",
+        "triage_deduplication_high_confidence",
     )
     @classmethod
     def _validate_classification_confidence(cls, value: float) -> float:
         num = float(value)
-        if not (0.0 < num <= 1.0):
+        if not math.isfinite(num) or not (0.0 < num <= 1.0):
             raise ValueError("confidence and coverage thresholds must be > 0.0 and <= 1.0")
         return num
 
-    @field_validator("triage_classification_min_margin")
+    @field_validator("triage_classification_min_margin", "triage_deduplication_min_margin")
     @classmethod
     def _validate_classification_margin(cls, value: float) -> float:
         num = float(value)
-        if not (0.0 <= num <= 1.0):
-            raise ValueError("triage_classification_min_margin must be between 0.0 and 1.0")
+        if not math.isfinite(num) or not (0.0 <= num <= 1.0):
+            raise ValueError("margin thresholds must be between 0.0 and 1.0")
         return num
+
+    @field_validator(
+        "triage_assessment_policy_version",
+        "triage_deduplication_policy_version",
+        "triage_deduplication_fingerprint_version",
+    )
+    @classmethod
+    def _validate_policy_version_str(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned or len(cleaned) > 32:
+            raise ValueError("policy/fingerprint version must be 1 to 32 non-blank characters")
+        return cleaned
+
+    @field_validator("triage_deduplication_window_minutes")
+    @classmethod
+    def _validate_dedup_window(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 10080:
+            raise ValueError("triage_deduplication_window_minutes must be between 1 and 10080")
+        return num
+
+    @field_validator("triage_deduplication_active_window_minutes")
+    @classmethod
+    def _validate_dedup_active_window(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 43200:
+            raise ValueError("triage_deduplication_active_window_minutes must be between 1 and 43200")
+        return num
+
+    @field_validator("triage_deduplication_clock_skew_seconds")
+    @classmethod
+    def _validate_dedup_clock_skew(cls, value: int) -> int:
+        num = int(value)
+        if num < 0 or num > 3600:
+            raise ValueError("triage_deduplication_clock_skew_seconds must be between 0 and 3600")
+        return num
+
+    @field_validator("triage_deduplication_max_candidates")
+    @classmethod
+    def _validate_dedup_max_candidates(cls, value: int) -> int:
+        num = int(value)
+        if num < 1 or num > 1000:
+            raise ValueError("triage_deduplication_max_candidates must be between 1 and 1000")
+        return num
+
+    @model_validator(mode="after")
+    def _validate_agent_threshold_relationships(self) -> "Settings":
+        if self.triage_classification_high_confidence < self.triage_classification_min_confidence:
+            raise ValueError(
+                "triage_classification_high_confidence must be >= triage_classification_min_confidence"
+            )
+        if self.triage_assessment_high_confidence < self.triage_assessment_min_confidence:
+            raise ValueError(
+                "triage_assessment_high_confidence must be >= triage_assessment_min_confidence"
+            )
+        if self.triage_deduplication_possible_threshold > self.triage_deduplication_near_threshold:
+            raise ValueError(
+                "triage_deduplication_possible_threshold must be <= triage_deduplication_near_threshold"
+            )
+        if self.triage_deduplication_active_window_minutes < self.triage_deduplication_window_minutes:
+            raise ValueError(
+                "triage_deduplication_active_window_minutes must be >= triage_deduplication_window_minutes"
+            )
+        return self
 
     @field_validator("agent_execution_timeout_seconds")
     @classmethod

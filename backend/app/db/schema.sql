@@ -305,3 +305,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_executions_idempotency_scope
     ON agent_executions(agent_id, incident_id, idempotency_key)
     WHERE idempotency_key IS NOT NULL AND TRIM(idempotency_key) != '';
 
+CREATE TABLE IF NOT EXISTS incident_fingerprints (
+    id TEXT PRIMARY KEY,
+    incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+    authorized_scope_id TEXT NOT NULL DEFAULT 'default',
+    fingerprint_type TEXT NOT NULL CHECK (fingerprint_type IN ('source_event', 'alert_condition', 'incident_signature', 'occurrence')),
+    fingerprint_version TEXT NOT NULL,
+    fingerprint_hash TEXT NOT NULL,
+    fingerprint_completeness REAL NOT NULL DEFAULT 0.0,
+    identity_provenance TEXT NOT NULL DEFAULT 'unknown',
+    source_system TEXT,
+    source_integration_id TEXT,
+    environment TEXT,
+    service_identity TEXT,
+    resource_identity TEXT,
+    occurrence_timestamp TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(incident_id, authorized_scope_id, fingerprint_type, fingerprint_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_incident_fp_lookup ON incident_fingerprints(fingerprint_type, fingerprint_version, fingerprint_hash);
+CREATE INDEX IF NOT EXISTS idx_incident_fp_scope_hash ON incident_fingerprints(authorized_scope_id, fingerprint_hash);
+CREATE INDEX IF NOT EXISTS idx_incident_fp_incident_id ON incident_fingerprints(incident_id);
+CREATE INDEX IF NOT EXISTS idx_incident_fp_env_ts ON incident_fingerprints(environment, occurrence_timestamp);
+CREATE INDEX IF NOT EXISTS idx_incident_fp_service_ts ON incident_fingerprints(service_identity, occurrence_timestamp);
+CREATE INDEX IF NOT EXISTS idx_incident_fp_resource_ts ON incident_fingerprints(resource_identity, occurrence_timestamp);
+

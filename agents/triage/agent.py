@@ -1,4 +1,4 @@
-"""Agent 01 — Triage & Correlation Agent (Step 1.4: severity & priority assessment)."""
+"""Agent 01 — Triage & Correlation Agent (Step 1.5: incident deduplication)."""
 
 from datetime import datetime, timezone
 import time
@@ -15,26 +15,29 @@ from agents.triage.assessment.enums import AssessmentBasis, AssessmentStatus
 from agents.triage.assessment.policy import AssessmentPolicy
 from agents.triage.classification.classifier import IncidentClassifier
 from agents.triage.classification.scorer import ClassificationPolicy
+from agents.triage.deduplication.engine import DeduplicationEngine
+from agents.triage.deduplication.policy import DeduplicationPolicy
 from agents.triage.ingestion import IncidentIngestionService
 from agents.triage.normalizer import normalize_source, validate_nesting_depth
 from agents.triage.schemas import TriageInputPayload, TriageResultPayload
 
 
 class TriageCorrelationAgent(BaseAgent):
-    """Step 1.4 implementation for Agent 01.
+    """Step 1.5 implementation for Agent 01.
 
-    Validates, ingests, normalizes, classifies, and deterministically assesses
-    severity, impact, urgency, priority, and internal SLA projections without
-    mutating authoritative incident records. Deduplication, correlation, RCA,
-    LLM calls, and automated remediation remain unimplemented.
+    Validates, ingests, normalizes, classifies, assesses severity/priority, and
+    produces deterministic, recommendation-only incident deduplication results
+    with versioned SHA-256 fingerprints. Never merges, deletes, closes, or
+    mutates incident records. Correlation, RCA, LLM calls, and remediation
+    remain unimplemented.
     """
 
     AGENT_ID = "triage_correlation"
     AGENT_NAME = "Triage & Correlation Agent"
-    AGENT_VERSION = "0.5.0"
+    AGENT_VERSION = "0.6.0"
     DESCRIPTION = (
-        "Validates, ingests, normalizes, classifies, and assesses incident "
-        "severity and priority using deterministic, explainable policies."
+        "Validates, ingests, normalizes, classifies, assesses severity/priority, "
+        "and produces deterministic, explainable deduplication recommendations."
     )
     CAPABILITIES = (
         "input_validation",
@@ -51,6 +54,13 @@ class TriageCorrelationAgent(BaseAgent):
         "urgency_assessment",
         "sla_evaluation",
         "explainable_assessment",
+        "incident_deduplication",
+        "incident_fingerprinting",
+        "exact_duplicate_detection",
+        "near_duplicate_detection",
+        "similarity_scoring",
+        "canonical_incident_recommendation",
+        "explainable_deduplication",
     )
 
     def __init__(
@@ -59,6 +69,7 @@ class TriageCorrelationAgent(BaseAgent):
         ingestion_service: IncidentIngestionService | None = None,
         classifier: IncidentClassifier | None = None,
         assessment_engine: AssessmentEngine | None = None,
+        deduplication_engine: DeduplicationEngine | None = None,
     ) -> None:
         self.ingestion_service = (
             ingestion_service if ingestion_service is not None else IncidentIngestionService()
@@ -66,6 +77,9 @@ class TriageCorrelationAgent(BaseAgent):
         self.classifier = classifier if classifier is not None else IncidentClassifier()
         self.assessment_engine = (
             assessment_engine if assessment_engine is not None else AssessmentEngine()
+        )
+        self.deduplication_engine = (
+            deduplication_engine if deduplication_engine is not None else DeduplicationEngine()
         )
 
     def get_metadata(self) -> AgentMetadata:
@@ -80,6 +94,58 @@ class TriageCorrelationAgent(BaseAgent):
             input_schema_version="1.0",
             output_schema_version="1.0",
             foundation_stage=True,
+        )
+
+    def _deduplication_policy_from_context(
+        self, context: AgentExecutionContext
+    ) -> DeduplicationPolicy:
+        snap = context.config_snapshot or {}
+        if "triage_deduplication_enabled" not in snap:
+            return self.deduplication_engine.policy
+        base = self.deduplication_engine.policy
+        return base.model_copy(
+            update={
+                "enabled": bool(snap.get("triage_deduplication_enabled", True)),
+                "policy_version": str(
+                    snap.get("triage_deduplication_policy_version", base.policy_version)
+                ),
+                "fingerprint_version": str(
+                    snap.get("triage_deduplication_fingerprint_version", base.fingerprint_version)
+                ),
+                "window_minutes": int(
+                    snap.get("triage_deduplication_window_minutes", base.window_minutes)
+                ),
+                "active_window_minutes": int(
+                    snap.get(
+                        "triage_deduplication_active_window_minutes",
+                        base.active_window_minutes,
+                    )
+                ),
+                "clock_skew_seconds": int(
+                    snap.get("triage_deduplication_clock_skew_seconds", base.clock_skew_seconds)
+                ),
+                "near_threshold": float(
+                    snap.get("triage_deduplication_near_threshold", base.near_threshold)
+                ),
+                "possible_threshold": float(
+                    snap.get("triage_deduplication_possible_threshold", base.possible_threshold)
+                ),
+                "min_margin": float(
+                    snap.get("triage_deduplication_min_margin", base.min_margin)
+                ),
+                "min_evidence_coverage": float(
+                    snap.get(
+                        "triage_deduplication_min_evidence_coverage",
+                        base.min_evidence_coverage,
+                    )
+                ),
+                "high_confidence": float(
+                    snap.get("triage_deduplication_high_confidence", base.high_confidence)
+                ),
+                "max_candidates": int(
+                    snap.get("triage_deduplication_max_candidates", base.max_candidates)
+                ),
+            }
         )
 
     def _assessment_policy_from_context(
@@ -183,6 +249,17 @@ class TriageCorrelationAgent(BaseAgent):
             assessed_at=started_at,
         )
 
+        # 13. Deterministic, recommendation-only incident deduplication (Step 1.5).
+        dedup_policy = self._deduplication_policy_from_context(context)
+        deduplication = self.deduplication_engine.deduplicate(
+            normalized,
+            classification=classification,
+            assessment=assessment,
+            authorized_scope_id=context.tenant_id or "default",
+            policy_override=dedup_policy,
+            assessed_at=started_at,
+        )
+
         top_severity = (
             None
             if assessment.assessment_status == AssessmentStatus.DISABLED
@@ -207,6 +284,7 @@ class TriageCorrelationAgent(BaseAgent):
             severity=top_severity,
             priority=top_priority,
             severity_priority_assessment=assessment.model_dump(mode="json"),
+            deduplication=deduplication.model_dump(mode="json"),
             correlated_incident_ids=[],
         )
 
@@ -215,6 +293,7 @@ class TriageCorrelationAgent(BaseAgent):
             *normalized.normalization_warnings,
             *classification.warnings,
             *assessment.warnings,
+            *deduplication.warnings,
         ]
 
         completed_at = datetime.now(timezone.utc)
